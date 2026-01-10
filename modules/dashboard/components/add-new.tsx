@@ -9,9 +9,39 @@ import { useRouter } from "next/navigation";
 import { useState } from "react"
 import { toast } from "sonner";
 import TemplateSelectingModal from "./template-selecting-model";
+import { createPlayground } from "../actions";
 
 const AddNewButton = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [selectedTemplate, setSelectedTemplate] = useState<{
+    title: string,
+    template: "REACT" | "NEXTJS" | "EXPRESS" | "HONO" | "VUE" |"ANGULAR"
+    description: string
+  } | null>(null);
+
+  const router = useRouter();
+
+  const handleSubmit = async (data:{
+    title: string,
+    template: "REACT" | "NEXTJS" | "EXPRESS" | "HONO" | "VUE" |"ANGULAR"
+    description?: string;
+  }) => {
+    setSelectedTemplate(data)
+
+    try {
+      const res = await createPlayground(data)
+      if (!res?.id) {
+        toast.error("Failed to create playground. Please try again.")
+        return
+      }
+      toast.success("Playground created successfully!");
+      setIsModalOpen(false);
+      router.push(`/playground/${res.id}`);
+    } catch (e) {
+      toast.error("Something went wrong while creating the playground")
+      console.error(e)
+    }
+  }
 
   return (
     <>
@@ -51,7 +81,7 @@ const AddNewButton = () => {
     <TemplateSelectingModal
       isOpen={isModalOpen}
       onClose= {() => setIsModalOpen(false)}
-      onSubmit= {() => {}}
+      onSubmit= {handleSubmit}
     />
     </>
   )

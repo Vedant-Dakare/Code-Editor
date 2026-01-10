@@ -31,6 +31,7 @@ model User {
   role          UserRole  @default(USER)
 
   myPlaygrounds Playground[]
+  staredPlayground StarMark[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -91,10 +92,33 @@ model Playground {
   template Templates @default(REACT)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
- 
+  starmark StarMark[]
   userId String
   user User @relation(fields: [userId], references: [id] , onDelete: Cascade)
-  // todo template file
+  
+  templateFile TemplateFile?
+
 }
 
 
+model StarMark {
+  id String @id @default(cuid()) @map("_id") 
+  userId String
+  playgroundId String
+  isMarked Boolean 
+  CreatedAt DateTime @default(now()) 
+  user User @relation(fields: [userId],references: [id], onDelete: Cascade)
+  playground Playground @relation(fields: [playgroundId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, playgroundId])
+}
+
+model TemplateFile {
+  id           String   @id @default(cuid()) @map("_id")
+  content      Json
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  playgroundId String   @unique
+  playground   Playground @relation(fields: [playgroundId], references: [id], onDelete: Cascade)
+}

@@ -11,20 +11,20 @@ export default async function DashboardLayout({
     const playGroundData = await getAllPlaygroundForUser();
 
     const technologyIconMap: Record<string,string> = {
-        REACT: "zap",
-        NEXTJS: "LightBulb",
+        REACT: "Zap",
+        NEXTJS: "Lightbulb",
         EXPRESS: "Database",
-        VUE: "compass",
+        VUE: "Compass",
         HONO: "FlameIcon",
-        ANGULAR: "Terminal"
-    }
+        ANGULAR: "Terminal",
+    };
 
-    const formattedPlaygoundData = playGroundData?.map((item) => ({
+    const formattedPlaygoundData = (playGroundData ?? []).map((item) => ({
         id:item.id,
         name: item.title,
         // todo: star
-        starred: false,
-        icon: technologyIconMap[item.template] || "CodeIcon",
+        starred: item.starmark?.[0]?.isMarked || false,
+        icon: technologyIconMap[item.template] || "Code2",
     }))
 
     return (
