@@ -1,39 +1,55 @@
-import { db } from "@/lib/db";
-import { notFound } from "next/navigation";
-import { currentUser } from "@/modules/auth/actions";
+"use client"
 
-export default async function PlaygroundPage({ params }: { params: { id: string } }) {
-  const user = await currentUser();
-  const id = params.id;
+import React from 'react'
+import { useParams } from 'next/navigation'
+import { usePlayground } from '@/modules/playground/hooks/usePlayground'
+import { TooltipProvider } from '@radix-ui/react-tooltip'
+import { SidebarInset, SidebarTrigger } from '@/components/ui/sidebar'
+import { Separator } from '@/components/ui/separator'
+import { TemplateFileTree } from '@/modules/playground/components/playground-explorer'
 
-  if (!id) return notFound();
+const MainPlaygroundPage= () => {
+  const {id} = useParams<{id: string}>()
+  const {playgroundData, isLoading, templateData, error, saveTemplateData} = usePlayground(id!)
 
-  const playground = await db.playground.findUnique({
-    where: { id },
-    include: {
-      user: true,
-      starmark: { select: { isMarked: true } },
-    },
-  });
+  console.log("templateData:", templateData)
+  console.log("playgroundData:", playgroundData)
 
-  if (!playground) return notFound();
-  // Optional: restrict access to owner only
-  if (playground.userId !== user?.id) return notFound();
+  const activeFile = "sample.txt";
 
   return (
-    <div className="max-w-4xl mx-auto p-6">
-      <h1 className="text-2xl font-semibold mb-2">{playground.title}</h1>
-      {playground.description && (
-        <p className="text-muted-foreground mb-4">{playground.description}</p>
-      )}
-      <div className="flex gap-4 text-sm">
-        <div>
-          <span className="font-medium">Template:</span> {playground.template}
-        </div>
-        <div>
-          <span className="font-medium">Starred:</span> {playground.starmark?.[0]?.isMarked ? "Yes" : "No"}
-        </div>
-      </div>
-    </div>
-  );
+    <TooltipProvider>
+      <>
+        <TemplateFileTree
+        data = {templateData!}
+          onFileSelect={() => {}}
+          selectedFile={activeFile}
+          title="File Explorer"
+          onAddFile={() => {}}
+          onAddFolder={() => {}}
+          onDeleteFile={() => {}}
+          onDeleteFolder={() => {}}
+          onRenameFile={() => {}}
+          onRenameFolder={() => {}}
+        />
+        <SidebarInset>
+          <header className='flex h-16 shrink-0 items-center gap-2 border-b px-4'>
+            <SidebarTrigger className='-ml-1'/>
+            <Separator orientation='vertical' className='mr-2 h-4'/>
+          </header>
+
+          <div className='flex flex-1 items-center gap-2'>
+            <div className='flex flex-col flex-1'>
+              <h1 className=' text-sm font-medium'>
+                {playgroundData?.title || "Code Playground"}
+              </h1>
+            </div>
+            </div>
+
+        </SidebarInset>
+      </>
+    </TooltipProvider>
+  )
 }
+
+export default MainPlaygroundPage
