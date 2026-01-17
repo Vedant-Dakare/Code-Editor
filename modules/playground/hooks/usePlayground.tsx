@@ -12,7 +12,7 @@ interface PlaygroundData {
 interface UsePlaygroundReturn {
     playgroundData: PlaygroundData | null;
     templateData: TemplateFolder | null;
-    isLoding: boolean;
+    isLoading: boolean;
     error: string | null;
     loadPlayground: () => Promise<void>;
     saveTemplateData: (data: TemplateFolder) => Promise<void>;
@@ -21,7 +21,7 @@ interface UsePlaygroundReturn {
 export const usePlayground = (id: string): UsePlaygroundReturn => {
     const [playgroundData, setPlayground] = useState<PlaygroundData | null>(null);
     const [templateData, setTemplateData] = useState<TemplateFolder | null>(null);
-    const [isLoding, setIsLoding] = useState<boolean>(false);
+    const [isLoading, setIsLoading] = useState<boolean>(false);
     const [error, setError] = useState<string | null>(null);
 
     // Load playground (memoized)
@@ -29,7 +29,7 @@ export const usePlayground = (id: string): UsePlaygroundReturn => {
         if (!id) return;
 
         try {
-            setIsLoding(true);
+            setIsLoading(true);
             setError(null);
 
             const data = await getPlaygroundById(id);
@@ -71,7 +71,7 @@ export const usePlayground = (id: string): UsePlaygroundReturn => {
             setError((err as Error).message);
             toast.error("Failed to load playground");
         } finally {
-            setIsLoding(false);
+            setIsLoading(false);
         }
     }, [id]);
 
@@ -99,7 +99,7 @@ export const usePlayground = (id: string): UsePlaygroundReturn => {
     return {
         playgroundData,
         templateData,
-        isLoding,
+        isLoading,
         error,
         loadPlayground,
         saveTemplateData,

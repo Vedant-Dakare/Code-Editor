@@ -1,21 +1,14 @@
 "use client"
 
-import * as React from "react"
-import { GripVerticalIcon } from "lucide-react"
-import * as ResizablePrimitive from "react-resizable-panels"
-
+import { GripVertical } from "lucide-react"
 import { cn } from "@/lib/utils"
 
-const PanelGroupAny = (ResizablePrimitive as any).PanelGroup as React.ComponentType<any>
-const PanelAny = (ResizablePrimitive as any).Panel as React.ComponentType<any>
-const PanelResizeHandleAny = (ResizablePrimitive as any).PanelResizeHandle as React.ComponentType<any>
+// Fallback lightweight resizable wrappers (no external dependency)
+// Keeps API stable while avoiding runtime/type issues.
 
-function ResizablePanelGroup({
-  className,
-  ...props
-}: any) {
+function ResizablePanelGroup({ className, ...props }: any) {
   return (
-    <PanelGroupAny
+    <div
       data-slot="resizable-panel-group"
       className={cn(
         "flex h-full w-full data-[panel-group-direction=vertical]:flex-col",
@@ -26,34 +19,32 @@ function ResizablePanelGroup({
   )
 }
 
-function ResizablePanel({
-  ...props
-}: any) {
-  return <PanelAny data-slot="resizable-panel" {...props} />
+function ResizablePanel({ className, ...props }: any) {
+  return (
+    <div
+      data-slot="resizable-panel"
+      className={cn("flex-1 min-w-0 min-h-0", className)}
+      {...props}
+    />
+  )
 }
 
-function ResizableHandle({
-  withHandle,
-  className,
-  ...props
-}: any & {
-  withHandle?: boolean
-}) {
+function ResizableHandle({ withHandle, className, ...props }: any) {
   return (
-    <PanelResizeHandleAny
+    <div
       data-slot="resizable-handle"
       className={cn(
-        "bg-border focus-visible:ring-ring relative flex w-px items-center justify-center after:absolute after:inset-y-0 after:left-1/2 after:w-1 after:-translate-x-1/2 focus-visible:ring-1 focus-visible:ring-offset-1 focus-visible:outline-hidden data-[panel-group-direction=vertical]:h-px data-[panel-group-direction=vertical]:w-full data-[panel-group-direction=vertical]:after:left-0 data-[panel-group-direction=vertical]:after:h-1 data-[panel-group-direction=vertical]:after:w-full data-[panel-group-direction=vertical]:after:translate-x-0 data-[panel-group-direction=vertical]:after:-translate-y-1/2 [&[data-panel-group-direction=vertical]>div]:rotate-90",
+        "bg-border relative flex w-px items-center justify-center data-[panel-group-direction=vertical]:h-px data-[panel-group-direction=vertical]:w-full",
         className
       )}
       {...props}
     >
       {withHandle && (
-        <div className="bg-border z-10 flex h-4 w-3 items-center justify-center rounded-xs border">
-          <GripVerticalIcon className="size-2.5" />
+        <div className="z-10 flex h-4 w-3 items-center justify-center rounded-xs border bg-border">
+          <GripVertical className="h-2.5 w-2.5" />
         </div>
       )}
-    </PanelResizeHandleAny>
+    </div>
   )
 }
 

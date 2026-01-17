@@ -174,10 +174,6 @@ export default function ProjectTable({
                     {project.template}
                   </Badge>
                 </TableCell>
-                <span className="text-sm text-gray-500">
-                  {format(new Date(project.createdAt), "MMM d, yyyy")}
-                </span>
-
                 <TableCell>{format(new Date(project.createdAt), "MMM d, yyyy")}</TableCell>
                 <TableCell>
                   <div className="flex items-center gap-2">

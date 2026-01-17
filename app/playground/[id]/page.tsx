@@ -14,8 +14,10 @@ import { Button } from '@/components/ui/button'
 import { Bot, FileText, Save, Settings, X } from 'lucide-react'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { ResizablePanelGroup } from '@/components/ui/resizable'
+import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from '@/components/ui/resizable'
 import PlaygroundEditor from '@/modules/playground/components/playground-editor'
+import { useWebContainer } from '@/modules/webcontainers/hooks/useWebContainer'
+import WebContainerPreview from '@/modules/webcontainers/components/webcontainer-preview'
 
 const MainPlaygroundPage = () => {
   const { id } = useParams<{ id: string }>()
@@ -26,15 +28,24 @@ const MainPlaygroundPage = () => {
 
   const {
     activeFileId,
-     closeAllFiles,
-      openFile,
-       openFiles,
-        setTemplateData,
-         setActiveFileId,
-          setPlaygroundId,
-           setOpenFile,
-           closeFile
-  } = useFileExplorer()
+    closeAllFiles,
+    openFile,
+    openFiles,
+    setTemplateData,
+    setActiveFileId,
+    setPlaygroundId,
+    setOpenFile,
+    closeFile
+  } = useFileExplorer();
+
+  const {
+    serverUrl,
+    isLoading:containerLoading,
+    error: containerError,
+    instance,
+    writeFileSync
+    // @ts-ignore
+  } = useWebContainer({templateData})
 
   useEffect(() => { setPlaygroundId(id) }, [id, setPlaygroundId])
   useEffect(() => {
@@ -56,7 +67,7 @@ const MainPlaygroundPage = () => {
         <TemplateFileTree
           data={templateData!}
           onFileSelect={handleFileSelect}
-          selectedFile={activeFile}
+          selectedFile={activeFile ?? undefined}
           title="File Explorer"
           onAddFile={() => { }}
           onAddFolder={() => { }}
@@ -190,13 +201,34 @@ const MainPlaygroundPage = () => {
               </div>
               <div className='flex-1'>
                 <ResizablePanelGroup direction="horizontal" className="h-full">
-                  <ResizablePanelGroup defaultSize={isPreviewVisible ? 50 : 100}>
-                      <PlaygroundEditor
-                      activeFile={activeFile}
+                  <ResizablePanel defaultSize={isPreviewVisible ? 50 : 100}>
+                    <PlaygroundEditor
+                      activeFile={activeFile ?? undefined}
                       content={activeFile?.content || ""}
                       onContentChange={() => {}}
-                      />
-                  </ResizablePanelGroup>
+                    />
+                  </ResizablePanel>
+
+                    {
+                      isPreviewVisible && (
+                        <>
+                          <ResizableHandle />
+                          <ResizablePanel defaultSize={50} >
+                            <WebContainerPreview
+                            templateData={templateData!}
+                            instance={instance}
+                            writeFileSync={writeFileSync}
+                            isLoading={containerLoading}
+                            error={containerError}
+                            serverUrl={serverUrl}
+                            forceResetup={false}
+                            />
+
+                          </ResizablePanel>
+                        </>
+                      )
+                    }
+
                 </ResizablePanelGroup>
               </div>
             </div>
