@@ -7,11 +7,15 @@ import { getUserById } from "./modules/auth/actions";
 export const { handlers, signIn, signOut, auth } = NextAuth({
     session: { strategy: "jwt" },
     callbacks:{
-        async signIn({ user, account }) {
+        async signIn({ user, account, profile }) {
             // Deny if missing required auth info
             if (!user || !account) return false;
-            // Rely on PrismaAdapter to create User/Account records.
-            // Custom DB writes here were causing runtime errors.
+            
+            // Allow automatic account linking for OAuth providers with same email
+            if (account.provider === "google" || account.provider === "github") {
+                return true;
+            }
+            
             return true;
         },
         async jwt({token}){

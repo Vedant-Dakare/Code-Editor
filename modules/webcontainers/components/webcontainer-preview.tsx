@@ -184,7 +184,7 @@ const WebContainerPreview = ({
         }));
         setCurrentStep(4);
 
-        // STEP-4 Start The Server
+        // STEP-4 Start The Server (prefer dev script if available)
 
         if (terminalRef.current?.writeToTerminal) {
           terminalRef.current.writeToTerminal(
@@ -192,7 +192,24 @@ const WebContainerPreview = ({
           );
         }
 
-        const startProcess = await instance.spawn("npm", ["run", "start"]);
+        // Determine which script to run (dev preferred for HMR)
+        let scriptToRun = "start";
+        try {
+          const pkgRaw = await instance.fs.readFile("package.json", "utf8");
+          const pkgJson = JSON.parse(pkgRaw as string);
+          const scripts = pkgJson?.scripts || {};
+          if (typeof scripts.dev === "string") {
+            scriptToRun = "dev";
+          }
+        } catch (_) {}
+
+        if (terminalRef.current?.writeToTerminal) {
+          terminalRef.current.writeToTerminal(
+            `🔧 Using script: npm run ${scriptToRun}\r\n`
+          );
+        }
+
+        const startProcess = await instance.spawn("npm", ["run", scriptToRun]);
 
         instance.on("server-ready", (port: number, url: string) => {
           if (terminalRef.current?.writeToTerminal) {
@@ -244,6 +261,14 @@ const WebContainerPreview = ({
   useEffect(() => {
     return () => {};
   }, []);
+
+  // Force iframe reload on template changes to reflect updates even if HMR is unavailable
+  useEffect(() => {
+    if (previewUrl) {
+      const base = previewUrl.split("?")[0];
+      setPreviewUrl(`${base}?ts=${Date.now()}`);
+    }
+  }, [templateData]);
 
   if (isLoading) {
     return (
