@@ -15,12 +15,14 @@ import { AlertCircle, Bot, FileText, FolderOpen, Save, Settings, X } from 'lucid
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from '@/components/ui/resizable'
-import PlaygroundEditor from '@/modules/playground/components/playground-editor'
+import {PlaygroundEditor} from '@/modules/playground/components/playground-editor'
 import { useWebContainer } from '@/modules/webcontainers/hooks/useWebContainer'
 import WebContainerPreview from '@/modules/webcontainers/components/webcontainer-preview'
 import LoadingStep from '@/modules/playground/components/loader'
 import { findFilePath } from '@/modules/playground/lib'
 import { toast } from 'sonner'
+import ToggleAI from '@/modules/playground/components/toogle-ai'
+import { useAISuggestions } from '@/modules/playground/hooks/useAISuggesstion'
 
 const MainPlaygroundPage = () => {
   const { id } = useParams<{ id: string }>()
@@ -29,6 +31,9 @@ const MainPlaygroundPage = () => {
   const [forceResetup, setForceResetup] = useState(false)
 
   const { playgroundData, isLoading, templateData, error, saveTemplateData } = usePlayground(id!)
+
+  const aiSuggestions = useAISuggestions()
+
 
   const {
     activeFileId,
@@ -188,8 +193,8 @@ const MainPlaygroundPage = () => {
           }
         }
 
-        const newTemplateData = await saveTemplateData(updatedTemplateData);
-        setTemplateData(newTemplateData || updatedTemplateData);
+        await saveTemplateData(updatedTemplateData);
+        setTemplateData(updatedTemplateData);
 
         // Update open files
         const updatedOpenFiles = openFiles.map((f) =>
@@ -376,9 +381,11 @@ const MainPlaygroundPage = () => {
                   <TooltipContent>Save All(Ctrl+Shift+S)</TooltipContent>
                 </Tooltip>
 
-                <Button variant={"default"} size={"icon"}>
-                  <Bot className='size-4' />
-                </Button>
+                <ToggleAI
+                  isEnabled={aiSuggestions.isEnabled}
+                  onToggle={aiSuggestions.toggleEnabled}
+                  suggestionLoading={aiSuggestions.isLoading}
+                />
 
                 <DropdownMenu>
                   <DropdownMenuTrigger
@@ -470,6 +477,12 @@ const MainPlaygroundPage = () => {
                       onContentChange={(value) => 
                         activeFileId && updateFileContent(activeFileId, value)
                       }
+                      suggestion = {aiSuggestions.suggestion}
+                      suggestionLoading={aiSuggestions.isLoading}
+                      suggestionPosition={aiSuggestions.position}
+                      onAcceptSuggestion={(editor,monaco) => aiSuggestions.accepttSuggestion(editor,monaco)}
+                      onRejectSuggestion = {(editor) => aiSuggestions.rejectSuggestion(editor)}
+                      onTriggerSuggestion = {(type,editor) => aiSuggestions.fetchSuggestion(type,editor)}
                     />
                   </ResizablePanel>
 
@@ -484,7 +497,7 @@ const MainPlaygroundPage = () => {
                             writeFileSync={writeFileSync}
                             isLoading={containerLoading}
                             error={containerError}
-                            serverUrl={serverUrl}
+                            serverUrl={serverUrl ?? ""}
                             forceResetup={forceResetup}
                             />
 
