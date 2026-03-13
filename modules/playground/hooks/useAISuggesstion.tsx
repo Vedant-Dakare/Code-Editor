@@ -41,6 +41,8 @@ export const useAISuggestions = (): UseAISuggestionReturn => {
 
             const model = editor.getModel();
             const cursorPosition = editor.getPosition();
+            const languageId = model?.getLanguageId?.();
+            const fileUri = model?.uri?.path || model?.uri?.toString?.();
 
             if(!model || !cursorPosition) {
                 return currentState;
@@ -55,6 +57,8 @@ export const useAISuggestions = (): UseAISuggestionReturn => {
                         cursorLine: cursorPosition.lineNumber-1,
                         cursorColumn: cursorPosition.column-1,
                         suggestionType: type,
+                        languageId,
+                        fileName: fileUri,
                     }
 
                     const response = await fetch('/api/code-completion' , {

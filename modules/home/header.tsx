@@ -1,7 +1,7 @@
 import Link from "next/link";
 import Image from "next/image";
 // import { ThemeToggle } from "@/components/ui/toggle-theme";
-import UserButton from  "../auth/compontents/user-button"
+import UserButton from "../auth/compontents/user-button"
 import { ThemeToggle } from "@/components/ui/theme-toogle";
 
 export function Header() {
@@ -78,7 +78,7 @@ export function Header() {
                   <span className="text-zinc-300 dark:text-zinc-700">|</span>
                   {/* <HeaderPro /> */}
                   <ThemeToggle />
-                  <UserButton/>
+                  <UserButton />
                 </div>
 
                 {/* Mobile Navigation remains unchanged */}
@@ -96,7 +96,7 @@ export function Header() {
                     API
                   </Link>
                   <ThemeToggle />
-                  <UserButton/>
+                  <UserButton />
                 </div>
               </div>
             </div>

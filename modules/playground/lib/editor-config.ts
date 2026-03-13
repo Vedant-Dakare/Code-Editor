@@ -321,6 +321,18 @@ export const defaultEditorOptions = {
     comments: false,
     strings: false
   },
+  // Inline ghost text for AI suggestions
+  inlineSuggest: {
+    enabled: true,
+    mode: "prefix",
+    suppressSuggestions: false,
+  },
+  // Reduce conflicts with inline suggestions
+  suggest: {
+    preview: false,
+    showInlineDetails: false,
+    insertMode: "replace",
+  },
   
   // Formatting
   formatOnPaste: true,

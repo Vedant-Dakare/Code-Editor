@@ -1,5 +1,7 @@
 import { type NextRequest, NextResponse } from "next/server";
 
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 
 interface CodeSuggestionRequest {
   fileContent: string;
@@ -7,6 +9,7 @@ interface CodeSuggestionRequest {
   cursorColumn: number;
   suggestionType: string;
   fileName?: string;
+  languageId?: string;
 }
 
 interface CodeContext {
@@ -26,10 +29,8 @@ export async function POST(request: NextRequest) {
   try {
     const body: CodeSuggestionRequest = await request.json();
 
-    const { fileContent, cursorLine, cursorColumn, suggestionType, fileName } =
-      body;
+    const { fileContent, cursorLine, cursorColumn, suggestionType, fileName, languageId } = body;
 
-    // Validate input
     if (!fileContent || cursorLine < 0 || cursorColumn < 0 || !suggestionType) {
       return NextResponse.json(
         { error: "Invalid input parameters" },
@@ -41,12 +42,47 @@ export async function POST(request: NextRequest) {
       fileContent,
       cursorLine,
       cursorColumn,
-      fileName
+      fileName,
+      languageId
     );
 
     const prompt = buildPrompt(context, suggestionType);
 
-    const suggestion = await generateSuggestion(prompt);
+    let suggestion = await generateSuggestion(prompt);
+
+    // Remove markdown code blocks
+    suggestion = suggestion.replace(/```[\w]*\n?/g, "")
+    suggestion = suggestion.replace(/```/g, "")
+
+    // Remove explanation text before code
+    const lines = suggestion.split("\n")
+
+    // Keep only the first meaningful code line
+    let cleanLine = ""
+    for (const line of lines) {
+      const trimmed = line.trim()
+      if (
+        trimmed &&
+        !trimmed.toLowerCase().startsWith("write") &&
+        !trimmed.toLowerCase().startsWith("here") &&
+        !trimmed.toLowerCase().startsWith("example")
+      ) {
+        cleanLine = trimmed
+        break
+      }
+    }
+
+    suggestion = cleanLine
+
+    // Remove duplicated prefix
+    const prefix = context.currentLine.substring(0, context.cursorPosition.column)
+
+    if (suggestion.startsWith(prefix)) {
+      suggestion = suggestion.slice(prefix.length)
+    }
+
+    // Trim spaces
+    suggestion = suggestion.trimStart()
 
     return NextResponse.json({
       suggestion,
@@ -71,12 +107,12 @@ function analyzeCodeContext(
   content: string,
   line: number,
   column: number,
-  fileName?: string
+  fileName?: string,
+  languageId?: string
 ): CodeContext {
   const lines = content.split("\n");
   const currentLine = lines[line] || "";
 
-  // Get surrounding context (10 lines before and after)
   const contextRadius = 10;
   const startLine = Math.max(0, line - contextRadius);
   const endLine = Math.min(lines.length, line + contextRadius);
@@ -84,11 +120,9 @@ function analyzeCodeContext(
   const beforeContext = lines.slice(startLine, line).join("\n");
   const afterContext = lines.slice(line + 1, endLine).join("\n");
 
-  // Detect language and framework
-  const language = detectLanguage(content, fileName);
+  const language = detectLanguage(content, fileName, languageId);
   const framework = detectFramework(content);
 
-  // Analyze code patterns
   const isInFunction = detectInFunction(lines, line);
   const isInClass = detectInClass(lines, line);
   const isAfterComment = detectAfterComment(currentLine, column);
@@ -117,9 +151,9 @@ Framework: ${context.framework}
 Context:
 ${context.beforeContext}
 ${context.currentLine.substring(
-  0,
-  context.cursorPosition.column
-)}|CURSOR|${context.currentLine.substring(context.cursorPosition.column)}
+    0,
+    context.cursorPosition.column
+  )}|CURSOR|${context.currentLine.substring(context.cursorPosition.column)}
 ${context.afterContext}
 
 Analysis:
@@ -129,52 +163,62 @@ Analysis:
 - Incomplete Patterns: ${context.incompletePatterns.join(", ") || "None"}
 
 Instructions:
-1. Provide only the code that should be inserted at the cursor
-2. Maintain proper indentation and style
-3. Follow ${context.language} best practices
-4. Make the suggestion contextually appropriate
+Continue writing code from the cursor position.
+
+Rules:
+- Return ONLY the code that should appear AFTER the cursor
+- Do NOT repeat code that already exists before the cursor
+- Do NOT return the entire function, file, or explanation
+- Prefer completing the current statement or expression
+- Usually return only one short line unless more is absolutely necessary
+- Maintain correct indentation and style for ${context.language}
 
 Generate suggestion:`;
 }
 
 async function generateSuggestion(prompt: string): Promise<string> {
   try {
-    const response = await fetch("http://localhost:11434/api/generate", {
+    const baseUrl = process.env.OLLAMA_BASE_URL || "http://localhost:11434";
+    const model = process.env.OLLAMA_MODEL || "llama3.2:1b";
+
+    const response = await fetch(`${baseUrl}/api/generate`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: "codellama:latest",
+        model,
         prompt,
         stream: false,
-        option: {
-          temperature: 0.7,
-          max_tokens: 300,
+        options: {
+          temperature: 0.3,
+          num_predict: 30
         },
       }),
     });
 
-       if (!response.ok) {
-      throw new Error(`AI service error: ${response.statusText}`)
+    if (!response.ok) {
+      const errText = await response.text().catch(() => "<no body>");
+      throw new Error(`AI service error: ${response.status} ${response.statusText} - ${errText}`);
     }
 
-      const data = await response.json()
-    let suggestion = data.response
-
-     // Clean up the suggestion
-    if (suggestion.includes("```")) {
-      const codeMatch = suggestion.match(/```[\w]*\n?([\s\S]*?)```/)
-      suggestion = codeMatch ? codeMatch[1].trim() : suggestion
-    }
-
-    return suggestion
+    const data = await response.json();
+    return data.response as string;
   } catch (error) {
-      console.error("AI generation error:", error)
-    return "// AI suggestion unavailable"
+    console.error("AI generation error:", error);
+    return "";
   }
 }
 
-// Helper functions for code analysis
-function detectLanguage(content: string, fileName?: string): string {
+function detectLanguage(content: string, fileName?: string, languageId?: string): string {
+  const idMap: Record<string, string> = {
+    typescript: "TypeScript",
+    javascript: "JavaScript",
+    python: "Python",
+    java: "Java",
+    go: "Go",
+  };
+
+  if (languageId && idMap[languageId]) return idMap[languageId];
+
   if (fileName) {
     const ext = fileName.split(".").pop()?.toLowerCase();
     const extMap: Record<string, string> = {
@@ -185,15 +229,11 @@ function detectLanguage(content: string, fileName?: string): string {
       py: "Python",
       java: "Java",
       go: "Go",
-      rs: "Rust",
-      php: "PHP",
     };
     if (ext && extMap[ext]) return extMap[ext];
   }
 
-  // Content-based detection
-  if (content.includes("interface ") || content.includes(": string"))
-    return "TypeScript";
+  if (content.includes("interface ") || content.includes(": string")) return "TypeScript";
   if (content.includes("def ") || content.includes("import ")) return "Python";
   if (content.includes("func ") || content.includes("package ")) return "Go";
 
@@ -201,15 +241,10 @@ function detectLanguage(content: string, fileName?: string): string {
 }
 
 function detectFramework(content: string): string {
-  if (content.includes("import React") || content.includes("useState"))
-    return "React";
-  if (content.includes("import Vue") || content.includes("<template>"))
-    return "Vue";
-  if (content.includes("@angular/") || content.includes("@Component"))
-    return "Angular";
-  if (content.includes("next/") || content.includes("getServerSideProps"))
-    return "Next.js";
-
+  if (content.includes("import React") || content.includes("useState")) return "React";
+  if (content.includes("import Vue") || content.includes("<template>")) return "Vue";
+  if (content.includes("@angular/") || content.includes("@Component")) return "Angular";
+  if (content.includes("next/") || content.includes("getServerSideProps")) return "Next.js";
   return "None";
 }
 
@@ -240,10 +275,8 @@ function detectIncompletePatterns(line: string, column: number): string[] {
   const beforeCursor = line.substring(0, column);
   const patterns: string[] = [];
 
-  if (/^\s*(if|while|for)\s*\($/.test(beforeCursor.trim()))
-    patterns.push("conditional");
-  if (/^\s*(function|def)\s*$/.test(beforeCursor.trim()))
-    patterns.push("function");
+  if (/^\s*(if|while|for)\s*\($/.test(beforeCursor.trim())) patterns.push("conditional");
+  if (/^\s*(function|def)\s*$/.test(beforeCursor.trim())) patterns.push("function");
   if (/\{\s*$/.test(beforeCursor)) patterns.push("object");
   if (/\[\s*$/.test(beforeCursor)) patterns.push("array");
   if (/=\s*$/.test(beforeCursor)) patterns.push("assignment");

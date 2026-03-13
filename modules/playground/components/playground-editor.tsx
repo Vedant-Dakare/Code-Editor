@@ -75,10 +75,11 @@ export const PlaygroundEditor = ({
           const currentLine = position.lineNumber
           const currentColumn = position.column
 
+          // Be more tolerant: allow slight cursor movement on same line
           const isPositionMatch =
             currentLine === suggestionPosition.line &&
             currentColumn >= suggestionPosition.column &&
-            currentColumn <= suggestionPosition.column + 2 // Small tolerance
+            currentColumn <= suggestionPosition.column + 20
 
           if (!isPositionMatch) {
             console.log("Position mismatch", {
@@ -110,15 +111,9 @@ export const PlaygroundEditor = ({
                   suggestionPosition.line,
                   suggestionPosition.column,
                 ),
-                kind: monaco.languages.CompletionItemKind.Snippet,
-                label: "AI Suggestion",
-                detail: "AI-generated code suggestion",
-                documentation: "Press Tab to accept",
-                sortText: "0000", // High priority
-                filterText: "",
-                insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
               },
             ],
+            suppressSuggestions: false,
           }
         },
         freeInlineCompletions: (completions: any) => {
@@ -372,15 +367,20 @@ export const PlaygroundEditor = ({
           return
         }
 
-        // If we have an active suggestion at the current position, try to accept it
+        // If we have an active suggestion at the current position, commit the inline suggestion
         if (currentSuggestionRef.current && hasActiveSuggestionAtPosition()) {
-          console.log("ATTEMPTING to accept suggestion with Tab")
-          const accepted = acceptCurrentSuggestion()
-          if (accepted) {
-            console.log("SUCCESS: Suggestion accepted via Tab, preventing default behavior")
-            return // CRITICAL: Return here to prevent default tab behavior
+          console.log("ATTEMPTING to commit inline suggestion with Tab")
+          try {
+            // Use Monaco's built-in commit for inline suggestions
+            editor.trigger("ai", "editor.action.inlineSuggest.commit", null)
+            console.log("SUCCESS: Inline suggestion committed via Tab")
+            // Clear local state and notify parent
+            clearCurrentSuggestion()
+            onAcceptSuggestion(editor, monaco)
+            return
+          } catch (e) {
+            console.warn("Inline commit failed, falling back to default Tab", e)
           }
-          console.log("FAILED: Suggestion acceptance failed, falling through to default")
         }
 
         // Default tab behavior (indentation)
@@ -395,6 +395,8 @@ export const PlaygroundEditor = ({
     editor.addCommand(monaco.KeyCode.Escape, () => {
       console.log("Escape pressed")
       if (currentSuggestionRef.current) {
+        // Hide Monaco inline suggestion
+        editor.trigger("ai", "editor.action.inlineSuggest.hide", null)
         onRejectSuggestion(editor)
         clearCurrentSuggestion()
       }
