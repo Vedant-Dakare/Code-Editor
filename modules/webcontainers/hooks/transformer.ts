@@ -1,10 +1,15 @@
-interface TemplateItem {
+interface TemplateFileItem {
   filename: string;
   fileExtension: string;
   content: string;
-  folderName?: string;
-  items?: TemplateItem[];
 }
+
+interface TemplateFolderItem {
+  folderName: string;
+  items: TemplateItem[];
+}
+
+export type TemplateItem = TemplateFileItem | TemplateFolderItem;
 
 interface WebContainerFile {
   file: {
@@ -20,16 +25,24 @@ interface WebContainerDirectory {
 
 type WebContainerFileSystem = Record<string, WebContainerFile | WebContainerDirectory>;
 
+function isFolder(item: TemplateItem): item is TemplateFolderItem {
+  return "items" in item && Array.isArray((item as TemplateFolderItem).items);
+}
+
+function fileKey(file: TemplateFileItem): string {
+  // Files without an extension (LICENSE, Dockerfile, ...) must keep
+  // their plain filename — falling back to `folderName` collides on "undefined".
+  return file.fileExtension ? `${file.filename}.${file.fileExtension}` : file.filename;
+}
+
 export function transformToWebContainerFormat(template: { folderName: string; items: TemplateItem[] }): WebContainerFileSystem {
   function processItem(item: TemplateItem): WebContainerFile | WebContainerDirectory {
-    if (item.folderName && item.items) {
+    if (isFolder(item)) {
       // This is a directory
       const directoryContents: WebContainerFileSystem = {};
-      
+
       item.items.forEach(subItem => {
-        const key = subItem.fileExtension 
-          ? `${subItem.filename}.${subItem.fileExtension}`
-          : subItem.folderName!;
+        const key = isFolder(subItem) ? subItem.folderName : fileKey(subItem);
         directoryContents[key] = processItem(subItem);
       });
 
@@ -40,20 +53,18 @@ export function transformToWebContainerFormat(template: { folderName: string; it
       // This is a file
       return {
         file: {
-          contents: item.content
+          contents: item.content ?? ""
         }
       };
     }
   }
 
   const result: WebContainerFileSystem = {};
-  
+
   template.items.forEach(item => {
-    const key = item.fileExtension 
-      ? `${item.filename}.${item.fileExtension}`
-      : item.folderName!;
+    const key = isFolder(item) ? item.folderName : fileKey(item);
     result[key] = processItem(item);
   });
 
   return result;
-}1
+}

@@ -1,10 +1,10 @@
-import { useState, useEffect, useCallback } from "react";
-import {WebContainer} from "@webcontainer/api";
+import { useState, useEffect, useCallback, useRef } from "react";
+import { WebContainer } from "@webcontainer/api";
 import { TemplateFolder } from "@/modules/playground/lib/path-to-json";
 
 
 interface UseWebContainerProps {
-    templateData: TemplateFolder
+    templateData: TemplateFolder | null
 }
 
 interface UseWebContainerReturn {
@@ -21,21 +21,45 @@ export const useWebContainer = ({templateData} : UseWebContainerProps) : UseWebC
     const [isLoading, setIsLoading] = useState<boolean>(true);
     const [error, setError] = useState<string | null>(null);
     const [instance, setInstance] = useState<WebContainer | null>(null);
+    // Ref mirror of the instance — the state value captured in the
+    // effect cleanup is always stale (null on first render), so the
+    // old cleanup never tore the container down.
+    const instanceRef = useRef<WebContainer | null>(null);
+
+    // templateData is intentionally NOT a dependency: booting the
+    // runtime does not need any files (mounting happens in
+    // WebContainerPreview). Re-booting when files change would wipe
+    // node_modules and restart the install on every save.
+    void templateData;
 
     useEffect(() => {
-        let mounted = true;
+        let cancelled = false;
 
         async function initializeWebContainer() {
             try {
+                // Reuse an already-booted instance (e.g. Fast Refresh remount).
+                if (instanceRef.current) {
+                    if (!cancelled) {
+                        setInstance(instanceRef.current);
+                        setIsLoading(false);
+                    }
+                    return;
+                }
+
                 const webcontainerInstance = await WebContainer.boot();
 
-                if(!mounted) return;
+                if (cancelled) {
+                    // Unmounted while booting — don't leak the worker.
+                    await webcontainerInstance.teardown();
+                    return;
+                }
+                instanceRef.current = webcontainerInstance;
                 setInstance(webcontainerInstance);
                 setIsLoading(false);
-    
+
             } catch (error) {
                 console.error("Error initializing WebContainer:", error);
-                if(mounted) {
+                if (!cancelled) {
                     setError(
                         error instanceof Error ? error.message : "Failed to initialize WebContainer"
                     );
@@ -48,17 +72,19 @@ export const useWebContainer = ({templateData} : UseWebContainerProps) : UseWebC
         initializeWebContainer();
 
         return () => {
-            mounted = false;
-            if(instance) {
-                instance.teardown()
+            cancelled = true;
+            if (instanceRef.current) {
+                void instanceRef.current.teardown();
+                instanceRef.current = null;
             }
         }
-    
-    },[])
+
+    }, [])
 
 
     const writeFileSync = useCallback(async (path:string , content: string): Promise<void> => {
-        if(!instance) {
+        const wc = instanceRef.current ?? instance;
+        if(!wc) {
             throw new Error("WebContainer instance is not initialized");
         }
 
@@ -67,10 +93,10 @@ export const useWebContainer = ({templateData} : UseWebContainerProps) : UseWebC
             const folderPath = pathParts.slice(0,-1).join("/");
 
             if(folderPath) {
-                await instance.fs.mkdir(folderPath, { recursive: true });
+                await wc.fs.mkdir(folderPath, { recursive: true });
             }
 
-            await instance.fs.writeFile(path, content);
+            await wc.fs.writeFile(path, content);
         } catch (error) {
             const errorMessage = error instanceof Error ? error.message : "Failed to write file to WebContainer";
             console.error(`Failed to write path at ${path}`,error);
@@ -78,17 +104,18 @@ export const useWebContainer = ({templateData} : UseWebContainerProps) : UseWebC
         }
     },[instance]);
 
-    
+
     const destroy = useCallback(() => {
-        if(instance) {
-            instance.teardown();
+        if(instanceRef.current) {
+            void instanceRef.current.teardown();
+            instanceRef.current = null;
             setInstance(null);
             setServerUrl(null);
         }
-    }, [instance]);
+    }, []);
 
     return {
-        serverUrl, 
+        serverUrl,
         isLoading,
         error,
         instance,

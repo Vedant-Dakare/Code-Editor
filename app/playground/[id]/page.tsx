@@ -28,7 +28,7 @@ const MainPlaygroundPage = () => {
   const { id } = useParams<{ id: string }>()
 
   const [isPreviewVisible, setIsPreviewVisible] = useState(true)
-  const [forceResetup, setForceResetup] = useState(false)
+  const [resetKey, setResetKey] = useState(0)
 
   const { playgroundData, isLoading, templateData, error, saveTemplateData } = usePlayground(id!)
 
@@ -403,8 +403,7 @@ const MainPlaygroundPage = () => {
                     <DropdownMenuSeparator />
                     <DropdownMenuItem
                       onClick={() => {
-                        setForceResetup(true);
-                        setTimeout(() => setForceResetup(false), 0);
+                        setResetKey((k) => k + 1);
                       }}
                     >
                       Reset Preview
@@ -498,7 +497,7 @@ const MainPlaygroundPage = () => {
                             isLoading={containerLoading}
                             error={containerError}
                             serverUrl={serverUrl ?? ""}
-                            forceResetup={forceResetup}
+                            forceResetup={resetKey}
                             />
 
                           </ResizablePanel>
