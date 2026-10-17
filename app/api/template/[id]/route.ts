@@ -39,7 +39,10 @@ export async function GET(request: NextRequest, {params} : {params: Promise<{id:
 
     try {
         const inputPath = path.join(process.cwd(),templatePath)
-        const outputFile = path.join(process.cwd(),`output/${templateKeys}.json`)
+        // Unique temp file per request: concurrent loads of the same
+        // template previously raced on a single shared filename (one request
+        // could delete the file while another was still reading it).
+        const outputFile = path.join(process.cwd(),`output/${templateKeys}-${Date.now()}-${Math.random().toString(36).slice(2)}.json`)
 
         await saveTemplateStructureToJson(inputPath, outputFile);
         const result = await readTemplateStructureFromJson(outputFile);

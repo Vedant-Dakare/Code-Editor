@@ -62,8 +62,11 @@ export async function scanTemplateDirectory(
 ): Promise<TemplateFolder> {
   // Set default options
   const defaultOptions: ScanOptions = {
+    // NOTE: package-lock.json must be shipped to the WebContainer so the
+    // preview can run `npm ci` (fast, deterministic). Excluding it forces a
+    // full dependency resolution on every boot, which hangs the preview on
+    // "Installing dependencies" for minutes (react-scripts, next, angular).
     ignoreFiles: [
-      'package-lock.json',
       'yarn.lock',
       '.DS_Store',
       'thumbs.db',

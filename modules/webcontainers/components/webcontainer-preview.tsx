@@ -1,5 +1,5 @@
 "use client";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useImperativeHandle, useRef, useState, forwardRef } from "react";
 
 import { transformToWebContainerFormat } from "../hooks/transformer";
 import { CheckCircle, Loader2, RotateCcw, XCircle } from "lucide-react";
@@ -27,11 +27,16 @@ interface WebContainerPreviewProps {
   forceResetup?: boolean | number;
 }
 
+/** Imperative handle for parents (e.g. restart the server after a save). */
+export interface WebContainerPreviewHandle {
+  restartDevServer: () => Promise<void>;
+}
+
 // npm install inside a WebContainer can take minutes for heavy starters
 // (react-scripts, next). Fail loudly instead of spinning forever.
 const INSTALL_TIMEOUT_MS = 8 * 60 * 1000;
 
-const WebContainerPreview = ({
+const WebContainerPreview = forwardRef<WebContainerPreviewHandle, WebContainerPreviewProps>(function WebContainerPreview({
   templateData,
   error,
   instance,
@@ -39,7 +44,7 @@ const WebContainerPreview = ({
   serverUrl,
   writeFileSync,
   forceResetup = 0,
-}: WebContainerPreviewProps) => {
+}, ref) {
   void serverUrl;
   void writeFileSync;
   const [previewUrl, setPreviewUrl] = useState<string>("");
@@ -79,6 +84,20 @@ const WebContainerPreview = ({
     }
   });
 
+  // Kill the dev server when the preview unmounts (e.g. user hides the
+  // preview panel). Otherwise the orphaned server keeps its port and the
+  // next mount spawns a second server that fails with EADDRINUSE.
+  useEffect(() => {
+    return () => {
+      try {
+        void startProcessRef.current?.kill?.();
+      } catch {
+        /* process may already be dead */
+      }
+      startProcessRef.current = null;
+    };
+  }, []);
+
   // Single server-ready listener per instance. Previously a new listener
   // was added on every setup run and never removed.
   useEffect(() => {
@@ -95,6 +114,79 @@ const WebContainerPreview = ({
     };
   }, [instance, log]);
 
+  // Starts (or restarts) the dev server without remounting or reinstalling.
+  // Used by the initial setup and by `restartDevServer` — plain `node`
+  // servers (e.g. Express `node index.js`) don't watch files, so they must
+  // be bounced to pick up edits, while HMR servers reload on file write.
+  const bootDevServer = useCallback(async () => {
+    if (!instance) {
+      throw new Error("WebContainer instance is not initialized");
+    }
+    try {
+      await startProcessRef.current?.kill?.();
+    } catch {
+      /* process may already be dead */
+    }
+    startProcessRef.current = null;
+    previewReadyRef.current = false;
+    setPreviewUrl("");
+
+    // Prefer `dev` for HMR, else `start`, else `serve`
+    // (e.g. the Vue starter only defines `serve`).
+    let scriptToRun = "start";
+    try {
+      const pkgRaw = await instance.fs.readFile("package.json", "utf8");
+      const scripts = (JSON.parse(pkgRaw as string)?.scripts || {}) as Record<string, string>;
+      if (typeof scripts.dev === "string") scriptToRun = "dev";
+      else if (typeof scripts.start === "string") scriptToRun = "start";
+      else if (typeof scripts.serve === "string") scriptToRun = "serve";
+    } catch {
+      /* fall back to start */
+    }
+
+    log(`🚀 Starting development server (npm run ${scriptToRun})...\r\n`);
+    const startProcess = await instance.spawn("npm", ["run", scriptToRun]);
+    startProcessRef.current = startProcess;
+
+    startProcess.output
+      .pipeTo(
+        new WritableStream({
+          write(data) {
+            log(data);
+          },
+        })
+      )
+      .catch((e) => console.error("start pipe error", e));
+
+    // `previewUrl` is set by the server-ready listener. If the process
+    // dies immediately (bad start script), surface it instead of hanging.
+    const exitCode = await startProcess.exit;
+    startProcessRef.current = null;
+    if (!previewReadyRef.current && exitCode !== 0) {
+      throw new Error(
+        `"npm run ${scriptToRun}" exited with code ${exitCode} before the server became ready. Check the terminal output above.`
+      );
+    }
+  }, [instance, log]);
+
+  useImperativeHandle(ref, () => ({
+    restartDevServer: async () => {
+      // Never interrupt the initial setup (mount/install in flight) — its
+      // own start step will pick up the synced files.
+      if (setupStatus.current === "running") return;
+      setSetupError(null);
+      try {
+        await bootDevServer();
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        console.error("Error restarting dev server:", err);
+        log(`❌ Error: ${message}\r\n`);
+        setSetupError(message);
+        throw err;
+      }
+    },
+  }), [bootDevServer, log]);
+
   useEffect(() => {
     async function setupContainer() {
       if (!instance || !templateData) return;
@@ -109,7 +201,6 @@ const WebContainerPreview = ({
         } catch {
           /* process may already be dead */
         }
-        startProcessRef.current = null;
         startProcessRef.current = null;
         setupStatus.current = "idle";
         setPreviewUrl("");
@@ -151,15 +242,22 @@ const WebContainerPreview = ({
         }
 
         if (skipInstall) {
-          log("📦 Dependencies already installed — skipping npm install\r\n");
+          log("📦 Dependencies already installed — skipping install\r\n");
         } else {
-          log("📦 Installing dependencies (first run can take a few minutes)...\r\n");
+          // Prefer `npm ci` when a lockfile was mounted: it installs the
+          // exact pinned tree without dependency resolution, which is far
+          // faster inside a WebContainer. Without a lockfile, `npm install`
+          // must resolve everything from the registry and looks stuck for
+          // minutes on heavy starters (react-scripts, next, angular).
+          const hasLockfile = Boolean(files["package-lock.json"]);
+          const installArgs = hasLockfile
+            ? ["ci", "--no-audit", "--no-fund"]
+            : ["install", "--no-audit", "--no-fund"];
+          log(
+            `📦 Installing dependencies with \`npm ${installArgs[0]}\` (first run can take a few minutes)...\r\n`
+          );
 
-          const installProcess = await instance.spawn("npm", [
-            "install",
-            "--no-audit",
-            "--no-fund",
-          ]);
+          const installProcess = await instance.spawn("npm", installArgs);
 
           installProcess.output
             .pipeTo(
@@ -171,15 +269,28 @@ const WebContainerPreview = ({
             )
             .catch((e) => console.error("install pipe error", e));
 
-          const installExitCode = await Promise.race([
-            installProcess.exit,
-            new Promise<never>((_, reject) =>
-              setTimeout(
-                () => reject(new Error("npm install timed out after 8 minutes")),
-                INSTALL_TIMEOUT_MS
-              )
-            ),
-          ]);
+          let installExitCode: number;
+          try {
+            installExitCode = await Promise.race([
+              installProcess.exit,
+              new Promise<never>((_, reject) =>
+                setTimeout(
+                  () => reject(new Error("npm install timed out after 8 minutes")),
+                  INSTALL_TIMEOUT_MS
+                )
+              ),
+            ]);
+          } catch (timeoutErr) {
+            // The timeout alone isn't enough: the hung `npm` process keeps
+            // running and holds the npm lock, so a retry would hang again.
+            // Kill it before surfacing the error.
+            try {
+              await installProcess.kill?.();
+            } catch {
+              /* process may already be dead */
+            }
+            throw timeoutErr;
+          }
 
           if (installExitCode !== 0) {
             throw new Error(
@@ -189,40 +300,10 @@ const WebContainerPreview = ({
           log("✅ Dependencies installed successfully\r\n");
         }
 
-        // Step 4 — start dev server (prefer `dev` for HMR, else `start`)
+        // Step 4 — start dev server (prefer `dev` for HMR, else `start`,
+        // else `serve` — e.g. the Vue starter only defines `serve`).
         setCurrentStep(4);
-        let scriptToRun = "start";
-        try {
-          const pkgRaw = await instance.fs.readFile("package.json", "utf8");
-          const scripts = (JSON.parse(pkgRaw as string)?.scripts || {}) as Record<string, string>;
-          if (typeof scripts.dev === "string") scriptToRun = "dev";
-        } catch {
-          /* fall back to start */
-        }
-
-        log(`🚀 Starting development server (npm run ${scriptToRun})...\r\n`);
-        const startProcess = await instance.spawn("npm", ["run", scriptToRun]);
-        startProcessRef.current = startProcess;
-
-        startProcess.output
-          .pipeTo(
-            new WritableStream({
-              write(data) {
-                log(data);
-              },
-            })
-          )
-            .catch((e) => console.error("start pipe error", e));
-
-        // `previewUrl` is set by the server-ready listener. If the process
-        // dies immediately (bad start script), surface it instead of hanging.
-        const exitCode = await startProcess.exit;
-        startProcessRef.current = null;
-        if (!previewReadyRef.current && exitCode !== 0) {
-          throw new Error(
-            `"npm run ${scriptToRun}" exited with code ${exitCode} before the server became ready. Check the terminal output above.`
-          );
-        }
+        await bootDevServer();
       } catch (err) {
         console.error("Error setting up container:", err);
         const message = err instanceof Error ? err.message : String(err);
@@ -375,6 +456,6 @@ const WebContainerPreview = ({
       </div>
     </div>
   );
-};
+});
 
 export default WebContainerPreview;
