@@ -84,8 +84,7 @@ const MainPlaygroundPage = () => {
       if (!instance) return false;
       const raw = await instance.fs.readFile("package.json", "utf8");
       const scripts = (JSON.parse(raw as string)?.scripts || {}) as Record<string, string>;
-      if (typeof scripts.dev === "string" && scripts.dev.length > 0) return true;
-      const cmd = `${scripts.start ?? ""} ${scripts.serve ?? ""}`;
+      const cmd = `${scripts.dev ?? ""} ${scripts.start ?? ""} ${scripts.serve ?? ""}`;
       return /watch|nodemon|tsx\s|vite|next(?:\s|$)|react-scripts|vue-cli-service|ng\s+serve/i.test(cmd);
     } catch {
       // Unknown project shape — assume HMR so we never disruptively restart.
@@ -325,15 +324,20 @@ const MainPlaygroundPage = () => {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) =>{
       const key = e.key.toLowerCase();
+      // Monaco owns save shortcuts while the editor has focus. Its command
+      // writes the latest model value before this page-level fallback runs.
+      if ((e.target as HTMLElement | null)?.closest(".monaco-editor")) {
+        return;
+      }
       // Save active file: Ctrl+S
       if(e.ctrlKey && !e.shiftKey && key === 's'){
         e.preventDefault();
-        handleSave();
+        void handleSave();
       }
       // Save all: Ctrl+Shift+S
       if(e.ctrlKey && e.shiftKey && key === 's'){
         e.preventDefault();
-        handleSaveAll();
+        void handleSaveAll();
       }
     }
     window.addEventListener('keydown',handleKeyDown)
@@ -549,6 +553,7 @@ const MainPlaygroundPage = () => {
                     <PlaygroundEditor
                       activeFile={activeFile ?? undefined}
                       content={activeFile?.content || ""}
+                      onSave={() => handleSave()}
                       onContentChange={(value) =>
                         activeFileId && handleEditorChange(activeFileId, value)
                       }

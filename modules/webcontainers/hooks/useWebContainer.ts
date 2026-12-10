@@ -49,7 +49,7 @@ export const useWebContainer = ({templateData} : UseWebContainerProps) : UseWebC
                 const webcontainerInstance = await WebContainer.boot();
 
                 if (cancelled) {
-                    // Unmounted while booting — don't leak the worker.
+                    // permanently destroys the active WebContainer instance and frees up its underlying browser resources.
                     await webcontainerInstance.teardown();
                     return;
                 }

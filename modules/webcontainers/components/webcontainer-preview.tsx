@@ -35,6 +35,7 @@ export interface WebContainerPreviewHandle {
 // npm install inside a WebContainer can take minutes for heavy starters
 // (react-scripts, next). Fail loudly instead of spinning forever.
 const INSTALL_TIMEOUT_MS = 8 * 60 * 1000;
+const SERVER_READY_TIMEOUT_MS = 90 * 1000;
 
 const WebContainerPreview = forwardRef<WebContainerPreviewHandle, WebContainerPreviewProps>(function WebContainerPreview({
   templateData,
@@ -63,6 +64,10 @@ const WebContainerPreview = forwardRef<WebContainerPreviewHandle, WebContainerPr
   const previewReadyRef = useRef(false);
   const prevResetKey = useRef<boolean | number>(forceResetup);
   const startProcessRef = useRef<any>(null);
+  const serverReadyWaiterRef = useRef<{
+    resolve: () => void;
+    reject: (error: Error) => void;
+  } | null>(null);
   // Terminal mounts lazily (dynamic import); buffer early logs.
   const pendingLogs = useRef<string[]>([]);
 
@@ -108,6 +113,8 @@ const WebContainerPreview = forwardRef<WebContainerPreviewHandle, WebContainerPr
       setPreviewUrl(url);
       setCurrentStep(4);
       setupStatus.current = "done";
+      serverReadyWaiterRef.current?.resolve();
+      serverReadyWaiterRef.current = null;
     });
     return () => {
       off?.();
@@ -145,6 +152,9 @@ const WebContainerPreview = forwardRef<WebContainerPreviewHandle, WebContainerPr
     }
 
     log(`🚀 Starting development server (npm run ${scriptToRun})...\r\n`);
+    const serverReady = new Promise<void>((resolve, reject) => {
+      serverReadyWaiterRef.current = { resolve, reject };
+    });
     const startProcess = await instance.spawn("npm", ["run", scriptToRun]);
     startProcessRef.current = startProcess;
 
@@ -158,14 +168,39 @@ const WebContainerPreview = forwardRef<WebContainerPreviewHandle, WebContainerPr
       )
       .catch((e) => console.error("start pipe error", e));
 
-    // `previewUrl` is set by the server-ready listener. If the process
-    // dies immediately (bad start script), surface it instead of hanging.
-    const exitCode = await startProcess.exit;
-    startProcessRef.current = null;
-    if (!previewReadyRef.current && exitCode !== 0) {
-      throw new Error(
-        `"npm run ${scriptToRun}" exited with code ${exitCode} before the server became ready. Check the terminal output above.`
-      );
+    // A dev server is expected to stay alive. Wait for WebContainer's
+    // server-ready event rather than waiting for the process to exit.
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
+    let serverBecameReady = false;
+    try {
+      await Promise.race([
+        serverReady,
+        startProcess.exit.then((exitCode) => {
+          throw new Error(
+            `"npm run ${scriptToRun}" exited with code ${exitCode} before the server became ready. Check the terminal output above.`
+          );
+        }),
+        new Promise<never>((_, reject) => {
+          timeoutId = setTimeout(
+            () => reject(new Error(`Development server did not become ready within ${SERVER_READY_TIMEOUT_MS / 1000} seconds.`)),
+            SERVER_READY_TIMEOUT_MS
+          );
+        }),
+      ]);
+      serverBecameReady = true;
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
+      if (serverReadyWaiterRef.current) {
+        serverReadyWaiterRef.current = null;
+      }
+      if (!serverBecameReady) {
+        try {
+          await startProcess.kill?.();
+        } catch {
+          /* process may already be dead */
+        }
+        startProcessRef.current = null;
+      }
     }
   }, [instance, log]);
 

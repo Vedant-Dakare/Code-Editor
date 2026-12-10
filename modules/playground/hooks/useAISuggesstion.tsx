@@ -1,4 +1,3 @@
-import { editor } from 'monaco-editor';
 import {useState, useCallback} from 'react';
 
 interface AISuggestion {
@@ -23,7 +22,7 @@ export const useAISuggestions = (): UseAISuggestionReturn => {
         isLoading: false,
         position: null,
         decorations: [],
-        isEnabled: true,
+        isEnabled: false,
     });
 
     const toggleEnabled = useCallback(() => {

@@ -10,6 +10,7 @@ interface PlaygroundEditorProps {
   activeFile: TemplateFile | undefined
   content: string
   onContentChange: (value: string) => void
+  onSave: () => void | Promise<void>
   suggestion: string | null
   suggestionLoading: boolean
   suggestionPosition: { line: number; column: number } | null
@@ -22,6 +23,7 @@ export const PlaygroundEditor = ({
   activeFile,
   content,
   onContentChange,
+  onSave,
   suggestion,
   suggestionLoading,
   suggestionPosition,
@@ -39,8 +41,12 @@ export const PlaygroundEditor = ({
   } | null>(null)
   const isAcceptingSuggestionRef = useRef(false)
   const suggestionAcceptedRef = useRef(false)
-  const suggestionTimeoutRef = useRef<NodeJS.Timeout | null>(null)
   const tabCommandRef = useRef<any>(null)
+  const onSaveRef = useRef(onSave)
+
+  useEffect(() => {
+    onSaveRef.current = onSave
+  }, [onSave])
 
   // Generate unique ID for each suggestion
   const generateSuggestionId = () => `suggestion-${Date.now()}-${Math.random()}`
@@ -339,6 +345,10 @@ export const PlaygroundEditor = ({
       onTriggerSuggestion("completion", editor)
     })
 
+    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
+      void onSaveRef.current()
+    })
+
     // CRITICAL: Override Tab key with high priority and prevent default Monaco behavior
     if (tabCommandRef.current) {
       tabCommandRef.current.dispose()
@@ -402,7 +412,9 @@ export const PlaygroundEditor = ({
       }
     })
 
-    // Listen for cursor position changes to hide suggestions when moving away
+    // Hide an existing suggestion when the cursor moves. Suggestions are
+    // requested explicitly with Ctrl/Cmd+Space so normal typing is never
+    // blocked by an in-flight completion request.
     editor.onDidChangeCursorPosition((e: any) => {
       if (isAcceptingSuggestionRef.current) return
 
@@ -424,18 +436,6 @@ export const PlaygroundEditor = ({
         }
       }
 
-      // Trigger new suggestion if appropriate (simplified)
-      if (!currentSuggestionRef.current && !suggestionLoading) {
-        // Clear any existing timeout
-        if (suggestionTimeoutRef.current) {
-          clearTimeout(suggestionTimeoutRef.current)
-        }
-
-        // Trigger suggestion with a delay
-        suggestionTimeoutRef.current = setTimeout(() => {
-          onTriggerSuggestion("completion", editor)
-        }, 300)
-      }
     })
 
     // Listen for content changes to detect manual typing over suggestions
@@ -460,28 +460,6 @@ export const PlaygroundEditor = ({
         clearCurrentSuggestion()
       }
 
-      // Trigger context-aware suggestions on certain typing patterns
-      if (e.changes.length > 0 && !suggestionAcceptedRef.current) {
-        const change = e.changes[0]
-
-        // Trigger suggestions after specific characters
-        if (
-          change.text === "\n" || // New line
-          change.text === "{" || // Opening brace
-          change.text === "." || // Dot notation
-          change.text === "=" || // Assignment
-          change.text === "(" || // Function call
-          change.text === "," || // Parameter separator
-          change.text === ":" || // Object property
-          change.text === ";" // Statement end
-        ) {
-          setTimeout(() => {
-            if (editorRef.current && !currentSuggestionRef.current && !suggestionLoading) {
-              onTriggerSuggestion("completion", editor)
-            }
-          }, 100) // Small delay to let the change settle
-        }
-      }
     })
 
     updateEditorLanguage()
@@ -507,9 +485,6 @@ export const PlaygroundEditor = ({
   // Cleanup on unmount
   useEffect(() => {
     return () => {
-      if (suggestionTimeoutRef.current) {
-        clearTimeout(suggestionTimeoutRef.current)
-      }
       if (inlineCompletionProviderRef.current) {
         inlineCompletionProviderRef.current.dispose()
         inlineCompletionProviderRef.current = null
