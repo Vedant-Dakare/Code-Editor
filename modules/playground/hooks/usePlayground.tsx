@@ -1,107 +1,48 @@
-import { useState, useEffect, useCallback } from "react";
-import { toast } from "sonner";
-import type { TemplateFolder } from "../lib/path-to-json";
-import { getPlaygroundById, SaveUpdatedCode } from "../actions";
+import { useCallback, useEffect, useRef, useState } from "react"
+import { isProjectTree } from "../lib/validate-tree"
+import type { TemplateFolder } from "../lib/path-to-json"
+import { getPlaygroundById, SaveUpdatedCode } from "../actions"
 
-interface PlaygroundData {
-    id: string;
-    title?: string;
-    [key: string]: any;
-}
-
-interface UsePlaygroundReturn {
-    playgroundData: PlaygroundData | null;
-    templateData: TemplateFolder | null;
-    isLoading: boolean;
-    error: string | null;
-    loadPlayground: () => Promise<void>;
-    saveTemplateData: (data: TemplateFolder) => Promise<void>;
-}
-
-export const usePlayground = (id: string): UsePlaygroundReturn => {
-    const [playgroundData, setPlayground] = useState<PlaygroundData | null>(null);
-    const [templateData, setTemplateData] = useState<TemplateFolder | null>(null);
-    const [isLoading, setIsLoading] = useState<boolean>(false);
-    const [error, setError] = useState<string | null>(null);
-
-    // Load playground (memoized)
-    const loadPlayground = useCallback(async () => {
-        if (!id) return;
-
-        try {
-            setIsLoading(true);
-            setError(null);
-
-            const data = await getPlaygroundById(id);
-            setPlayground(data ? ({ id, ...(data as any) } as PlaygroundData) : null);
-
-            const rawContent = data?.templateFile?.content;
-
-            // If template already saved in DB
-            if (typeof rawContent === "string") {
-                const parsedContent = JSON.parse(rawContent);
-                setTemplateData(parsedContent);
-                toast.success("Playground loaded successfully");
-                return;
-            }
-
-            // Otherwise fetch template from API
-            const res = await fetch(`/api/template/${id}`);
-            if (!res.ok) throw new Error(`Fetch failed: ${res.status}`);
-
-            const templateRes = await res.json();
-
-            if (templateRes.templateJson && Array.isArray(templateRes.templateJson)) {
-                setTemplateData({
-                    folderName: "Root",
-                    items: templateRes.templateJson,
-                });
-            } else {
-                setTemplateData(
-                    templateRes.templateJson || {
-                        folderName: "Root",
-                        items: [],
-                    }
-                );
-            }
-
-            toast.success("Playground loaded successfully");
-        } catch (err) {
-            console.error("loadPlayground error:", err);
-            setError((err as Error).message);
-            toast.error("Failed to load playground");
-        } finally {
-            setIsLoading(false);
+export function usePlayground(id: string) {
+  const [playgroundData, setProject] = useState<{id: string, title: string} | null>(null)
+  const [templateData, setTree] = useState<TemplateFolder | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const revision = useRef<string | null>(null)
+  const saving = useRef(false)
+  useEffect(() => {
+    const controller = new AbortController()
+    async function load() {
+      try {
+        const project = await getPlaygroundById(id)
+        if (!project) throw new Error("This playground is unavailable.")
+        const content = project.templateFile?.content
+        let tree: unknown = typeof content === "string" ? JSON.parse(content) : content
+        if (tree == null) {
+          const response = await fetch("/api/template/" + id, { signal: controller.signal })
+          if (!response.ok) throw new Error("The starter files could not be loaded.")
+          tree = (await response.json()).templateJson
         }
-    }, [id]);
+        if (!isProjectTree(tree)) throw new Error("The saved file tree is invalid.")
+        if (controller.signal.aborted) return
+        revision.current = project.updatedAt.toISOString()
+        setProject({id, title: project.title})
+        setTree(tree)
+      } catch (cause) {
+        if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "Could not open playground.")
+      }
+    }
+    void load()
+    return () => controller.abort()
+  }, [id])
 
-    // Save template (memoized)
-    const saveTemplateData = useCallback(
-        async (data: TemplateFolder) => {
-            try {
-                await SaveUpdatedCode(id, data);
-                setTemplateData(data);
-                toast.success("Template saved successfully");
-            } catch (err) {
-                console.error("saveTemplateData error:", err);
-                toast.error("Failed to save template");
-                throw err;
-            }
-        },
-        [id]
-    );
-
-    // Load on mount or when id changes
-    useEffect(() => {
-        loadPlayground();
-    }, [loadPlayground]);
-
-    return {
-        playgroundData,
-        templateData,
-        isLoading,
-        error,
-        loadPlayground,
-        saveTemplateData,
-    };
-};
+  const saveTemplateData = useCallback(async (tree: TemplateFolder) => {
+    if (!revision.current || saving.current) throw new Error("Another save is pending.")
+    saving.current = true
+    try {
+      const result = await SaveUpdatedCode(id, tree, revision.current)
+      revision.current = result.revision
+      setTree(tree)
+    } finally { saving.current = false }
+  }, [id])
+  return { playgroundData, templateData, isLoading: !templateData && !error, error, saveTemplateData }
+}

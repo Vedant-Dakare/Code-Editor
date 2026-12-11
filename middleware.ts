@@ -2,7 +2,6 @@ import NextAuth from "next-auth";
 import {
     DEFAULT_LOGIN_REDIRECT,
     apiAuthPrefix,
-    publicRoutes,
     protectedRoutes,
     authRoutes
 } from "@/route"
@@ -15,8 +14,7 @@ export default auth ((req) => {
     const isLoggIn = !!req.auth
 
     const isApiAuthRoute = nextUrl.pathname.startsWith(apiAuthPrefix)
-    const isPublicRoute = publicRoutes.includes(nextUrl.pathname) 
-    const isProtectedRoute = protectedRoutes.includes(nextUrl.pathname)
+    const isProtectedRoute = protectedRoutes.some(path => nextUrl.pathname === path || nextUrl.pathname.startsWith(path + "/"))
     const isAuthRoute = authRoutes.includes(nextUrl.pathname)
 
     if(isApiAuthRoute) {

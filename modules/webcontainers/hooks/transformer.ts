@@ -2,6 +2,7 @@ interface TemplateFileItem {
   filename: string;
   fileExtension: string;
   content: string;
+  encoding?: "base64";
 }
 
 interface TemplateFolderItem {
@@ -13,7 +14,7 @@ export type TemplateItem = TemplateFileItem | TemplateFolderItem;
 
 interface WebContainerFile {
   file: {
-    contents: string;
+    contents: string | Uint8Array;
   };
 }
 
@@ -53,7 +54,7 @@ export function transformToWebContainerFormat(template: { folderName: string; it
       // This is a file
       return {
         file: {
-          contents: item.content ?? ""
+          contents: item.encoding === "base64" ? Uint8Array.from(atob(item.content), char => char.charCodeAt(0)) : item.content ?? ""
         }
       };
     }

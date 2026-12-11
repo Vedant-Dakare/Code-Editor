@@ -1,5 +1,9 @@
-import { db } from "@/lib/db";
-import { error } from "console";
+import { configuredModel, inferenceError, requestOllama } from "@/lib/ollama";
+import { readJsonObject, RequestBodyError } from "@/lib/request-json";
+import { allowInference } from "@/lib/ai-budget";
+import { currentUser } from "@/modules/auth/actions";
+
+
 import { NextRequest, NextResponse } from "next/server";
 
 interface ChatMessage {
@@ -23,69 +27,22 @@ function mapModelName(uiModel?: string): string {
       return "codellama:latest";
     case "llama2":
       return "llama2:latest";
-    case "gpt-6":
-      // Not an Ollama model; use a lightweight local model
-      return "llama3.2:1b";
     default:
       // Default to a lightweight model to fit lower RAM systems
-      return "llama3.2:1b";
-  }
-}
-
-async function generateAIResponse(messages: ChatMessage[], model: string): Promise<string> {
-  const systemPrompt = `You are a helpful AI coding assistant. You help developers with:
-- Code explanations and debugging
-- Best practices and architecture advice  
-- Writing clean, efficient code
-- Troubleshooting errors
-- Code reviews and optimizations
-
-Always provide clear, practical answers. Use proper code formatting when showing examples.`;
-
-  const fullMessages = [{ role: "system", content: systemPrompt }, ...messages];
-
-  const prompt = fullMessages
-    .map((msg) => `${msg.role}: ${msg.content}`)
-    .join("\n\n");
-
-  try {
-    const response = await fetch("http://localhost:11434/api/generate", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model,
-        prompt: prompt,
-        stream: false,
-        options: {
-          temperature: 0.7, // Controls randomness (0-1)
-          max_tokens: 1000, // Maximum response length
-          top_p: 0.9, // controls diversity
-        },
-      }),
-    });
-
-    const data = await response.json();
-
-    if (!data.response) {
-      throw new Error("No response from AI model");
-    }
-
-    return data.response.trim();
-  } catch (error) {
-    console.error("AI generation error:", error);
-    throw new Error("Failed to generate AI response");
+      return configuredModel();
   }
 }
 
 export async function POST(req: NextRequest) {
+  const userId = (await currentUser())?.id;
+  if (!userId) return NextResponse.json({ error: "Sign in required" }, { status: 401 });
+  if (!allowInference(userId)) return NextResponse.json({ error: "Too many requests" }, { status: 429 });
   try {
-    const body: ChatRequest = await req.json();
+    const body = await readJsonObject(req, 512_000) as ChatRequest;
     const { message, history = [], model: uiModel } = body;
 
     // Validate input
-    if (!message || typeof message !== "string") {
+    if (typeof message !== "string" || !message.trim() || message.length > 32000) {
       return NextResponse.json(
         { error: "Message is required and must be a string" },
         { status: 400 }
@@ -99,7 +56,7 @@ export async function POST(req: NextRequest) {
             msg &&
             typeof msg === "object" &&
             typeof msg.role === "string" &&
-            typeof msg.content === "string" &&
+            typeof msg.content === "string" && msg.content.length <= 32000 &&
             ["user", "assistant"].includes(msg.role)
         )
       : [];
@@ -114,29 +71,22 @@ export async function POST(req: NextRequest) {
     // Resolve model name (fallback to a locally available model)
     const resolvedModel = mapModelName(uiModel);
 
-    // Generate AI response
-    const aiResponse = await generateAIResponse(messages, resolvedModel);
-
-
-
-    return NextResponse.json({
-      response: aiResponse,
+    const stream = body.stream === true;
+    const upstream = await requestOllama("chat", {
       model: resolvedModel,
-      timestamp: new Date().toISOString(),
+      messages: [{role: "system", content: "You are a coding assistant. Give concise, practical answers and format code with Markdown."}, ...messages],
+      stream,
+      options: {temperature: 0.5, num_predict: 512},
+    }, req.signal);
+
+    if (stream) return new Response(upstream.body, {
+      headers: {"Content-Type": "application/x-ndjson", "Cache-Control": "no-store"},
     });
+    const data = await upstream.json();
+    if (!data.message?.content) return NextResponse.json({error: "Ollama returned an empty reply."}, {status: 502});
+    return NextResponse.json({response: data.message.content, model: resolvedModel, timestamp: new Date().toISOString()});
   } catch (error) {
-    console.error("Chat API Error:", error);
-
-    const errorMessage =
-      error instanceof Error ? error.message : "Unknown error";
-
-    return NextResponse.json(
-      {
-        error: "Failed to generate AI response",
-        details: errorMessage,
-        timestamp: new Date().toISOString(),
-      },
-      { status: 500 }
-    );
+    const failure = error instanceof RequestBodyError ? error : inferenceError(error);
+    return NextResponse.json({error: failure.message}, {status: failure.status});
   }
 }

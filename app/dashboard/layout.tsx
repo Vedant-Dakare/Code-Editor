@@ -1,5 +1,5 @@
-import { SidebarProvider } from "@/components/ui/sidebar";
-import { getAllPlaygroundForUser } from "@/modules/dashboard/actions";
+import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
+import { getSidebarProjects } from "@/modules/dashboard/actions";
 import { DashboardSidebar } from "@/modules/dashboard/components/dashborad-sidebar";
 
 export default async function DashboardLayout({
@@ -8,7 +8,7 @@ export default async function DashboardLayout({
     children: React.ReactNode;
 }) {
 
-    const playGroundData = await getAllPlaygroundForUser();
+    const playGroundData = await getSidebarProjects();
 
     const technologyIconMap: Record<string,string> = {
         REACT: "Zap",
@@ -31,9 +31,9 @@ export default async function DashboardLayout({
         <SidebarProvider>
                 <div className="flex min-h-screen w-full overflow-x-hidden">    
                     {/*DashBoard Content*/}
-                    {/*@ts-ignore */}
+
                     <DashboardSidebar initialPlaygroundData={formattedPlaygoundData}/>
-                    <main className="flex-1">
+                    <main className="min-w-0 flex-1"><SidebarTrigger className="ml-4 mt-3 md:hidden" />
                         {children}
                     </main>
                 </div>

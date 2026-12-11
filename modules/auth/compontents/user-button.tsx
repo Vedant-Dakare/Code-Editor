@@ -1,5 +1,6 @@
 "use client";
 import React from "react";
+import Link from "next/link";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -19,14 +20,15 @@ const UserButton = () => {
 
   const user = useCurrentUser()
 
+  if (!user) return <Link href="/auth/sign-in" className="rounded-full bg-primary px-4 py-2 text-sm font-medium text-primary-foreground">Sign in</Link>
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger>
+      <DropdownMenuTrigger aria-label="Account menu">
         <div className={cn("relative rounded-full")}>
           <Avatar>
-            <AvatarImage src={user?.image!} alt={user?.name!} />
-            <AvatarFallback className="bg-red-500">
-              <User className="text-white" />
+            <AvatarImage src={user?.image ?? undefined} alt={user?.name ?? "Account"} />
+            <AvatarFallback className="bg-primary">
+              <User className="text-primary-foreground" />
             </AvatarFallback>
           </Avatar>
         </div>

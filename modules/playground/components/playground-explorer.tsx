@@ -52,8 +52,8 @@ import { TemplateFile, TemplateFolder, TemplateItem } from "../lib/path-to-json"
 
 interface TemplateFileTreeProps {
   data: TemplateItem;
-  onFileSelect?: (file: TemplateFile) => void;
-  selectedFile?: TemplateFile;
+  onFileSelect?: (file: TemplateFile, path: string) => void;
+  selectedFile?: TemplateFile & {id?: string};
   title?: string;
   onAddFile?: (file: TemplateFile, parentPath: string) => void;
   onAddFolder?: (folder: TemplateFolder, parentPath: string) => void;
@@ -199,8 +199,8 @@ export function TemplateFileTree({
 
 interface TemplateNodeProps {
   item: TemplateItem;
-  onFileSelect?: (file: TemplateFile) => void;
-  selectedFile?: TemplateFile;
+  onFileSelect?: (file: TemplateFile, path: string) => void;
+  selectedFile?: TemplateFile & {id?: string};
   level: number;
   path?: string;
   onAddFile?: (file: TemplateFile, parentPath: string) => void;
@@ -246,12 +246,8 @@ function TemplateNode({
 
   if (!isFolder) {
     const file = item as TemplateFile;
-    const fileName = `${file.filename}.${file.fileExtension}`
-
-    const isSelected =
-      selectedFile &&
-      selectedFile.filename === file.filename &&
-      selectedFile.fileExtension === file.fileExtension;
+    const fileName = [file.filename, file.fileExtension].filter(Boolean).join(".")
+    const isSelected = selectedFile?.id === [path, fileName].filter(Boolean).join("/")
 
     const handleRename = () => {
       setIsRenameDialogOpen(true);
@@ -276,7 +272,8 @@ function TemplateNode({
         <div className="flex items-center group">
           <SidebarMenuButton
             isActive={isSelected}
-            onClick={() => onFileSelect?.(file)}
+            disabled={file.encoding === "base64"} title={file.encoding === "base64" ? "Binary asset" : fileName}
+            onClick={() => onFileSelect?.(file, path)}
             className="flex-1"
           >
             <File className="h-4 w-4 mr-2 shrink-0" />
@@ -288,7 +285,7 @@ function TemplateNode({
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-6 w-6 opacity-0 group-hover:opacity-100 transition-opacity"
+                aria-label="File actions" className="h-7 w-7 opacity-100 md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
               >
                 <MoreHorizontal className="h-3 w-3" />
               </Button>
@@ -310,7 +307,7 @@ function TemplateNode({
           </DropdownMenu>
         </div>
 
-        <RenameFileDialog
+        <RenameFileDialog key={String(isRenameDialogOpen)}
           isOpen={isRenameDialogOpen}
           onClose={() => setIsRenameDialogOpen(false)}
           onRename={handleRenameSubmit}
@@ -405,7 +402,7 @@ function TemplateNode({
                 <Button
                   variant="ghost"
                   size="icon"
-                  className="h-6 w-6 opacity-0 group-hover:opacity-100 transition-opacity"
+                  aria-label="File actions" className="h-7 w-7 opacity-100 md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
                 >
                   <MoreHorizontal className="h-3 w-3" />
                 </Button>
@@ -470,7 +467,7 @@ function TemplateNode({
           onCreateFolder={handleCreateFolder}
         />
 
-        <RenameFolderDialog
+        <RenameFolderDialog key={String(isRenameDialogOpen)}
           isOpen={isRenameDialogOpen}
           onClose={() => setIsRenameDialogOpen(false)}
           onRename={handleRenameSubmit}

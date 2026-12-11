@@ -1,163 +1,42 @@
-import {useState, useCallback} from 'react';
+import { useCallback, useEffect, useRef, useState } from "react"
+import type { editor } from "monaco-editor"
 
-interface AISuggestion {
-    suggestion: string | null;
-    isLoading: boolean;
-    position: {line: number; column: number} | null;
-    decorations: string[];
-    isEnabled: boolean;
-}
-
-interface UseAISuggestionReturn extends AISuggestion {
-    toggleEnabled: () => void;
-    fetchSuggestion: (type : string , editor: any) => Promise<void>;
-    accepttSuggestion: (editor: any, monaco : any) => void;
-    rejectSuggestion: (editor : any) => void;
-    clearSuggestion: (editor : any) => void;
-}
-
-export const useAISuggestions = (): UseAISuggestionReturn => {
-    const [state, setState] = useState<AISuggestion>({
-        suggestion: null,
-        isLoading: false,
-        position: null,
-        decorations: [],
-        isEnabled: false,
-    });
-
-    const toggleEnabled = useCallback(() => {
-        setState((prev) => ({...prev, isEnabled:!prev.isEnabled}));
-    },[])
-
-    const fetchSuggestion = useCallback(async(type:string, editor:any) => {
-        setState((currentState) => {
-            if (!currentState.isEnabled) {
-                return currentState;
-            }
-            if(!editor) {
-                return currentState;
-            }
-
-            const model = editor.getModel();
-            const cursorPosition = editor.getPosition();
-            const languageId = model?.getLanguageId?.();
-            const fileUri = model?.uri?.path || model?.uri?.toString?.();
-
-            if(!model || !cursorPosition) {
-                return currentState;
-            }
-
-            const newState = {...currentState, isLoading: true};
-
-            (async() =>{
-                try {
-                    const payload = {
-                        fileContent: model.getValue(),
-                        cursorLine: cursorPosition.lineNumber-1,
-                        cursorColumn: cursorPosition.column-1,
-                        suggestionType: type,
-                        languageId,
-                        fileName: fileUri,
-                    }
-
-                    const response = await fetch('/api/code-completion' , {
-                        method: 'POST',
-                        headers : {"Content-Type": "application/json"},
-                        body: JSON.stringify(payload),
-                    })
-
-                    if(!response.ok) {
-                        throw new Error(`Api error: ${response.status}`);
-                    }
-
-                    const data = await response.json();
-
-                    if(data.suggestion) {
-                        const suggestionText = data.suggestion.trim();
-
-                        // Ignore placeholder/fallback suggestions from backend
-                        const isPlaceholder = suggestionText.startsWith("// AI suggestion unavailable") || suggestionText.length === 0
-
-                        if (isPlaceholder) {
-                            setState((prev) => ({...prev, isLoading: false}))
-                        } else {
-                            setState((prev) => ({
-                                ...prev,
-                                suggestion: suggestionText,
-                                position: {
-                                    line:cursorPosition.lineNumber,
-                                    column: cursorPosition.column,
-                                },
-                                isLoading: false,
-                            }))
-                        }
-                    }
-                    else {
-                        console.warn('No suggestion received from API');
-                        setState((prev) => ({...prev, isLoading: false}));
-                    }
-                } catch (error) {
-                    console.error('Error fetching AI suggestion:', error);
-                    setState((prev) => ({...prev, isLoading: false}));
-                }
-            })();
-            return newState;
-        })
-    },[])
-
-    const accepttSuggestion = useCallback((editor: any, monaco: any) => {
-        // Suggestion insertion is handled in PlaygroundEditor; here we just clear state/decorations
-        setState((currentState) => {
-            if(editor && currentState.decorations.length > 0) {
-                editor.deltaDecorations(currentState.decorations, []);
-            }
-            return {
-                ...currentState,
-                suggestion: null,
-                position: null,
-                decorations: [],
-            };
-        });
-    }, [])
-
-    const rejectSuggestion = useCallback((editor : any) => {
-        setState((currentState) => {
-            if(editor && currentState.decorations.length > 0) {
-                    editor.deltaDecorations(currentState.decorations, []);
-                }
-
-                return {
-                    ...currentState,
-                    suggestion: null,
-                    position: null,
-                    decorations:[],
-
-                }
-        })
-    },[])
-
-    const clearSuggestion = useCallback((editor: any) => {
-        setState((currentState) => {
-            if(editor && currentState.decorations.length > 0) {
-                    editor.deltaDecorations(currentState.decorations, []);
-                }
-
-                return {
-                    ...currentState,
-                    suggestion: null,
-                    position: null,
-                    decorations:[],
-
-                }
-        })
-    },[])
-
-    return {
-        ...state,
-        toggleEnabled,
-        fetchSuggestion,
-        accepttSuggestion,
-        rejectSuggestion,
-        clearSuggestion,
-    }
+export function useAISuggestions() {
+  const [isEnabled, setEnabled] = useState(false)
+  const [isLoading, setLoading] = useState(false)
+  const [result, setResult] = useState<{suggestion: string, position: {line: number, column: number}} | null>(null)
+  const pending = useRef<AbortController | null>(null)
+  useEffect(() => () => pending.current?.abort(), [])
+  const clear = useCallback(() => {
+    pending.current?.abort()
+    setResult(null)
+    setLoading(false)
+  }, [])
+  const toggleEnabled = () => { clear(); setEnabled(value => !value) }
+  async function fetchSuggestion(type: string, view: editor.IStandaloneCodeEditor) {
+    const model = view.getModel()
+    const cursor = view.getPosition()
+    if (!isEnabled || !model || !cursor) return
+    clear()
+    const controller = new AbortController()
+    pending.current = controller
+    const revision = model.getVersionId()
+    setLoading(true)
+    try {
+      const response = await fetch("/api/code-completion", {
+        method: "POST", signal: controller.signal, headers: {"Content-Type":"application/json"},
+        body: JSON.stringify({fileContent: model.getValue(), cursorLine: cursor.lineNumber - 1,
+          cursorColumn: cursor.column - 1, suggestionType: type, languageId: model.getLanguageId(), fileName: model.uri.path}),
+      })
+      if (!response.ok) throw new Error("Completion unavailable")
+      const {suggestion} = await response.json()
+      if (!controller.signal.aborted && view.getModel() === model && revision === model.getVersionId() &&
+        cursor.equals(view.getPosition() ?? {lineNumber: 0, column: 0}) && typeof suggestion === "string" && suggestion) {
+        setResult({suggestion, position: {line: cursor.lineNumber, column: cursor.column}})
+      }
+    } catch (error) { if (!controller.signal.aborted) console.error("Completion unavailable", error) }
+    finally { if (pending.current === controller) setLoading(false) }
+  }
+  return { isEnabled, isLoading, toggleEnabled, fetchSuggestion, suggestion: result?.suggestion ?? null,
+    position: result?.position ?? null, clearSuggestion: clear }
 }

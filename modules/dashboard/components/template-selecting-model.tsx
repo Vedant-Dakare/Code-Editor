@@ -36,7 +36,7 @@ type TemplateSelectionModalProps = {
     title: string;
     template: "REACT" | "NEXTJS" | "EXPRESS" | "VUE" | "HONO" | "ANGULAR";
     description?: string;
-  }) => void;
+  }) => Promise<boolean>;
 };
 
 interface TemplateOption {
@@ -173,7 +173,9 @@ const filteredTemplates = templates.filter((template) => {
     }
   };
 
-  const handleCreateProject = () => {
+  const [creating, setCreating] = useState(false);
+  const handleCreateProject = async () => {
+    if (creating) return;
     if (selectedTemplate) {
       const templateMap: Record<
         string,
@@ -188,11 +190,14 @@ const filteredTemplates = templates.filter((template) => {
       };
 
       const template = templates.find((t) => t.id === selectedTemplate);
-      onSubmit({
-        title: projectName || `New ${template?.name} project`,
+      setCreating(true);
+      const created = await onSubmit({
+        title: projectName.trim() || `New ${template?.name} project`,
         template: templateMap[selectedTemplate] ||"REACT",
         description: template?.description || "",
       }) 
+      setCreating(false);
+      if (!created) return;
       onClose();
       // Reset state for next time
       setStep("select");
@@ -236,8 +241,8 @@ const filteredTemplates = templates.filter((template) => {
         {step === "select" ? (
           <>
             <DialogHeader>
-              <DialogTitle className="text-2xl font-bold text-[#e93f3f] flex items-center gap-2">
-                <Plus size={24} className="text-[#e93f3f]" />
+              <DialogTitle className="text-2xl font-bold text-primary flex items-center gap-2">
+                <Plus size={24} className="text-primary" />
                 Select a Template
               </DialogTitle>
               <DialogDescription>
@@ -263,7 +268,7 @@ const filteredTemplates = templates.filter((template) => {
                 <Tabs
                   defaultValue="all"
                   className="w-full sm:w-auto"
-                  onValueChange={(value) => setCategory(value as any)}
+                  onValueChange={(value) => setCategory(value as typeof category)}
                 >
                   <TabsList className="grid grid-cols-4 w-full sm:w-[400px]">
                     <TabsTrigger value="all">All</TabsTrigger>
@@ -298,7 +303,7 @@ const filteredTemplates = templates.filter((template) => {
                         </div>
 
                         {selectedTemplate === template.id && (
-                          <div className="absolute top-2 left-2 bg-[#E93F3F] text-white rounded-full p-1">
+                          <div className="absolute top-2 left-2 bg-primary text-primary-foreground rounded-full p-1">
                             <Check size={14} />
                           </div>
                         )}
@@ -393,7 +398,7 @@ const filteredTemplates = templates.filter((template) => {
                   Cancel
                 </Button>
                 <Button
-                  className="bg-[#E93F3F] hover:bg-[#d03636] text-white"
+                  className="bg-primary hover:bg-primary/90 text-primary-foreground"
                   disabled={!selectedTemplate}
                   onClick={handleContinue}
                 >
@@ -405,7 +410,7 @@ const filteredTemplates = templates.filter((template) => {
         ) : (
           <>
             <DialogHeader>
-              <DialogTitle className="text-2xl font-bold text-[#e93f3f]">
+              <DialogTitle className="text-2xl font-bold text-primary">
                 Configure Your Project
               </DialogTitle>
               <DialogDescription>
@@ -432,7 +437,7 @@ const filteredTemplates = templates.filter((template) => {
                     .find((t) => t.id === selectedTemplate)
                     ?.features.map((feature) => (
                       <div key={feature} className="flex items-center gap-2">
-                        <Zap size={14} className="text-[#E93F3F]" />
+                        <Zap size={14} className="text-primary" />
                         <span className="text-sm">{feature}</span>
                       </div>
                     ))}
@@ -445,10 +450,10 @@ const filteredTemplates = templates.filter((template) => {
                 Back
               </Button>
               <Button
-                className="bg-[#E93F3F] hover:bg-[#d03636] text-white"
-                onClick={handleCreateProject}
+                className="bg-primary hover:bg-primary/90 text-primary-foreground"
+                disabled={creating} onClick={handleCreateProject}
               >
-                Create Project
+                {creating ? "Creating?" : "Create project"}
               </Button>
             </div>
           </>

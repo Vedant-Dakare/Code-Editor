@@ -1,70 +1,27 @@
-"use client"
-import React from "react";
-import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import { Chrome, Github } from "lucide-react";
-import { signIn } from "next-auth/react";
+ "use client"
 
+import { useState } from "react"
+import { signIn } from "next-auth/react"
+import { Chrome, Github, LoaderCircle } from "lucide-react"
+import { Button } from "@/components/ui/button"
 
-async function handleGoogleSignIn() {
-  await signIn("google");
+export default function SignInFormClient() {
+  const [pending, setPending] = useState("")
+  const [error, setError] = useState("")
+  async function login(provider: string) {
+    setPending(provider)
+    setError("")
+    try { await signIn(provider, {redirectTo: "/dashboard"}) }
+    catch { setError("Sign-in could not start. Try again."); setPending("") }
+  }
+  return <section className="w-full max-w-md">
+    <p className="spec-label mb-5">Private workspace</p>
+    <h1 className="studio-heading">Sign in to VibeCode</h1>
+    <p className="mb-7 mt-2 text-muted-foreground">Choose a provider to open your playgrounds.</p>
+    {[{id:"github", name:"GitHub", Icon:Github}, {id:"google", name:"Google", Icon:Chrome}].map(({id,name,Icon}) =>
+      <Button key={id} variant="outline" disabled={!!pending} onClick={() => login(id)} className="mb-3 h-12 w-full justify-start gap-4 bg-card px-5">
+        {pending === id ? <LoaderCircle size={18} className="animate-spin"/> : <Icon size={18}/>} {pending === id ? "Connecting…" : "Continue with " + name}
+      </Button>)}
+    {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+  </section>
 }
-
-async function handleGithubSignIn() {
-  await signIn("github");
-}
-
-const SignInFormClient = () => {
-  return (
-    <Card className="w-full max-w-md">
-      <CardHeader className="space-y-1">
-        <CardTitle className="text-2xl font-bold text-center">
-          Sign In
-        </CardTitle>
-        <CardDescription className="text-center">
-          Choose your preferred sign-in method
-        </CardDescription>
-      </CardHeader>
-
-      <CardContent className="grid gap-4">
-        <div>
-          <Button onClick={handleGoogleSignIn} variant={"outline"} className="w-full">
-            <Chrome className="mr-2 h-4 w-4" />
-            <span>Sign in with google</span>
-          </Button>
-        </div>
-        <div>
-          <Button onClick={handleGithubSignIn} variant={"outline"} className="w-full">
-            <Github className="mr-2 h-4 w-4" />
-            <span>Sign in with github</span>
-          </Button>
-        </div>
-      </CardContent>
-
-      <CardFooter>
-        <p className="text-sm text-center text-gray-500 dark:text-gray-400 w-full">
-          By signing in, you agree to our{" "}
-          <a href="#" className="underline hover:text-primary">
-            Terms of Service
-          </a>{" "}
-          and{" "}
-          <a href="#" className="underline hover:text-primary">
-            Privacy Policy
-          </a>
-          .
-        </p>
-      </CardFooter>
-    </Card>
-  );
-};
-
-export default SignInFormClient;
-
-

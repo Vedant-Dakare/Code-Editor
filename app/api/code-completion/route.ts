@@ -1,3 +1,7 @@
+import { configuredModel, inferenceError, requestOllama } from "@/lib/ollama";
+import { readJsonObject, RequestBodyError } from "@/lib/request-json";
+import { allowInference } from "@/lib/ai-budget";
+import { currentUser } from "@/modules/auth/actions";
 import { type NextRequest, NextResponse } from "next/server";
 
 export const runtime = "nodejs";
@@ -26,18 +30,26 @@ interface CodeContext {
 }
 
 export async function POST(request: NextRequest) {
+  const userId = (await currentUser())?.id;
+  if (!userId) return NextResponse.json({ error: "Sign in required" }, { status: 401 });
+  if (!allowInference(userId)) return NextResponse.json({ error: "Too many requests" }, { status: 429 });
   try {
-    const body: CodeSuggestionRequest = await request.json();
+    const body = await readJsonObject(request, 512_000) as CodeSuggestionRequest;
 
     const { fileContent, cursorLine, cursorColumn, suggestionType, fileName, languageId } = body;
 
-    if (!fileContent || cursorLine < 0 || cursorColumn < 0 || !suggestionType) {
+    if (typeof fileContent !== "string" || fileContent.length > 400000 || !Number.isInteger(cursorLine) || !Number.isInteger(cursorColumn) || cursorLine < 0 || cursorColumn < 0 || typeof suggestionType !== "string" || suggestionType.length > 60) {
       return NextResponse.json(
         { error: "Invalid input parameters" },
         { status: 400 }
       );
     }
 
+    const line = fileContent.split("\n")[cursorLine];
+    if (line === undefined || cursorColumn > line.length || (fileName != null && typeof fileName !== "string") ||
+        (languageId != null && typeof languageId !== "string")) {
+      return NextResponse.json({error: "Invalid cursor or language"}, {status: 400});
+    }
     const context = analyzeCodeContext(
       fileContent,
       cursorLine,
@@ -46,43 +58,19 @@ export async function POST(request: NextRequest) {
       languageId
     );
 
-    const prompt = buildPrompt(context, suggestionType);
+    let suggestion = await generateSuggestion(context, request.signal);
 
-    let suggestion = await generateSuggestion(prompt);
-
-    // Remove markdown code blocks
-    suggestion = suggestion.replace(/```[\w]*\n?/g, "")
-    suggestion = suggestion.replace(/```/g, "")
-
-    // Remove explanation text before code
-    const lines = suggestion.split("\n")
-
-    // Keep only the first meaningful code line
-    let cleanLine = ""
-    for (const line of lines) {
-      const trimmed = line.trim()
-      if (
-        trimmed &&
-        !trimmed.toLowerCase().startsWith("write") &&
-        !trimmed.toLowerCase().startsWith("here") &&
-        !trimmed.toLowerCase().startsWith("example")
-      ) {
-        cleanLine = trimmed
-        break
-      }
+    const fence = suggestion.match(/^\s*\x60{3}[^\n]*\n([\s\S]*?)\n?\x60{3}\s*$/);
+    if (fence) suggestion = fence[1];
+    const prefix = context.currentLine.slice(0, cursorColumn);
+    // Small instruction models sometimes echo the surrounding function in their reply.
+    const lines = suggestion.split("\n");
+    const echoed = prefix.trim() ? lines.findIndex(line => line.trimStart().startsWith(prefix.trimStart())) : -1;
+    if (echoed >= 0) {
+      suggestion = lines[echoed].trimStart().slice(prefix.trimStart().length);
     }
-
-    suggestion = cleanLine
-
-    // Remove duplicated prefix
-    const prefix = context.currentLine.substring(0, context.cursorPosition.column)
-
-    if (suggestion.startsWith(prefix)) {
-      suggestion = suggestion.slice(prefix.length)
-    }
-
-    // Trim spaces
-    suggestion = suggestion.trimStart()
+    const suffix = context.currentLine.slice(cursorColumn);
+    if (suffix && suggestion.endsWith(suffix)) suggestion = suggestion.slice(0, -suffix.length);
 
     return NextResponse.json({
       suggestion,
@@ -94,12 +82,10 @@ export async function POST(request: NextRequest) {
         generatedAt: new Date().toISOString(),
       },
     });
-  } catch (error: any) {
-    console.error("Context analysis error:", error);
-    return NextResponse.json(
-      { error: "Internal server error", message: error.message },
-      { status: 500 }
-    );
+  } catch (error) {
+    if (error instanceof RequestBodyError) return NextResponse.json({error: error.message}, {status: error.status});
+    const failure = inferenceError(error);
+    return NextResponse.json({error: failure.message}, {status: failure.status});
   }
 }
 
@@ -142,70 +128,20 @@ function analyzeCodeContext(
   };
 }
 
-function buildPrompt(context: CodeContext, suggestionType: string): string {
-  return `You are an expert code completion assistant. Generate a ${suggestionType} suggestion.
-
-Language: ${context.language}
-Framework: ${context.framework}
-
-Context:
-${context.beforeContext}
-${context.currentLine.substring(
-    0,
-    context.cursorPosition.column
-  )}|CURSOR|${context.currentLine.substring(context.cursorPosition.column)}
-${context.afterContext}
-
-Analysis:
-- In Function: ${context.isInFunction}
-- In Class: ${context.isInClass}
-- After Comment: ${context.isAfterComment}
-- Incomplete Patterns: ${context.incompletePatterns.join(", ") || "None"}
-
-Instructions:
-Continue writing code from the cursor position.
-
-Rules:
-- Return ONLY the code that should appear AFTER the cursor
-- Do NOT repeat code that already exists before the cursor
-- Do NOT return the entire function, file, or explanation
-- Prefer completing the current statement or expression
-- Usually return only one short line unless more is absolutely necessary
-- Maintain correct indentation and style for ${context.language}
-
-Generate suggestion:`;
-}
-
-async function generateSuggestion(prompt: string): Promise<string> {
-  try {
-    const baseUrl = process.env.OLLAMA_BASE_URL || "http://localhost:11434";
-    const model = process.env.OLLAMA_MODEL || "llama3.2:1b";
-
-    const response = await fetch(`${baseUrl}/api/generate`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model,
-        prompt,
-        stream: false,
-        options: {
-          temperature: 0.3,
-          num_predict: 30
-        },
-      }),
-    });
-
-    if (!response.ok) {
-      const errText = await response.text().catch(() => "<no body>");
-      throw new Error(`AI service error: ${response.status} ${response.statusText} - ${errText}`);
-    }
-
-    const data = await response.json();
-    return data.response as string;
-  } catch (error) {
-    console.error("AI generation error:", error);
-    return "";
-  }
+async function generateSuggestion(context: CodeContext, signal: AbortSignal): Promise<string> {
+  const column = context.cursorPosition.column;
+  const before = [context.beforeContext, context.currentLine.slice(0, column)].join("\n").slice(-6000);
+  const after = [context.currentLine.slice(column), context.afterContext].join("\n").slice(0, 2000);
+  const response = await requestOllama("chat", {
+    model: configuredModel(),
+    messages: [{role: "user", content:
+      "Complete this " + context.language + " line with only the missing expression." +
+      (after.trim() ? "\nCode already following the cursor:\n" + after : "") +
+      "\nCode up to the cursor:\n" + before}],
+    stream: false, options: {temperature: 0, num_predict: 32},
+  }, signal);
+  const data = await response.json();
+  return typeof data.message?.content === "string" ? data.message.content : "";
 }
 
 function detectLanguage(content: string, fileName?: string, languageId?: string): string {

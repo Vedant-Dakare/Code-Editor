@@ -1,41 +1,19 @@
-import Link from "next/link";
-import { Github as LucideGithub } from "lucide-react";
-
-
-
+import Link from "next/link"
+import { ArrowUp, ArrowUpRight } from "lucide-react"
+import { Brand } from "./brand"
 
 export function Footer() {
-  const socialLinks = [
-    {
-      href: "#",
-      icon: (
-        <LucideGithub className="w-5 h-5 text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors" />
-      ),
-    },
-  ];
-
-  return (
-    <footer className="border-t border-zinc-200 dark:border-zinc-800">
-      <div className="mx-auto max-w-7xl px-4 sm:px-6 py-8 flex flex-col items-center space-y-6 text-center">
-        {/* Social Links */}
-        <div className="flex gap-4">
-          {socialLinks.map((link, index) => (
-            <Link
-              key={index}
-              href={link.href || "#"}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              {link.icon}
-            </Link>
-          ))}
-        </div>
-
-        {/* Copyright Notice */}
-        <p className="text-sm text-zinc-500 dark:text-zinc-400">
-          &copy; {new Date().getFullYear()} Codesnippet. All rights reserved.
-        </p>
+  return <footer className="landing-footer">
+    <div className="studio-width">
+      <div className="footer-invitation">
+        <h2>Start your next <em>playground.</em></h2>
+        <Link className="studio-cta" href="/dashboard">Open workspace <ArrowUpRight size={18} aria-hidden="true" /></Link>
       </div>
-    </footer>
-  );
+      <div className="footer-base">
+        <Brand />
+        <span>© {new Date().getFullYear()} VibeCode Studio</span>
+        <a href="#page-top">Back to top <ArrowUp size={15} aria-hidden="true" /></a>
+      </div>
+    </div>
+  </footer>
 }

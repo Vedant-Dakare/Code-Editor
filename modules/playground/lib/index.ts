@@ -52,14 +52,5 @@ export const generateFileId = (file: TemplateFile, rootFolder: TemplateFolder): 
  * old doubled format (`src/App.tsx/App.tsx`).
  */
 export const resolveContainerPath = (file: { id: string; filename: string; fileExtension: string }): string => {
-  const fileName = file.filename + (file.fileExtension ? `.${file.fileExtension}` : "");
-  const containerPath = file.id.replace(/^\/+/, "");
-  const dupSuffix = `/${fileName}`;
-  if (containerPath.endsWith(dupSuffix)) {
-    const stripped = containerPath.slice(0, -dupSuffix.length);
-    if (stripped === "" || stripped.endsWith(fileName)) {
-      return stripped || fileName;
-    }
-  }
-  return containerPath || fileName;
+  return file.id.replace(/^\/+/, "") || [file.filename, file.fileExtension].filter(Boolean).join(".");
 }

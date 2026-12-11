@@ -1,15 +1,11 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  experimental: { serverActions: { bodySizeLimit: "5mb" } },
   images:{
-    remotePatterns: [
-      {
-        protocol: "https",
-        hostname: "*",
-        port: "",
-        pathname: "/**",
-      }
-    ]
+    remotePatterns: ["avatars.githubusercontent.com", "lh3.googleusercontent.com"].map(hostname => ({
+      protocol: "https" as const, hostname, pathname: "/**",
+    }))
   },
   async headers() {
     return [

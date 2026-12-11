@@ -6,7 +6,8 @@ import { CheckCircle, Loader2, RotateCcw, XCircle } from "lucide-react";
 import { Progress } from "@/components/ui/progress";
 import { Button } from "@/components/ui/button";
 
-import { WebContainer } from "@webcontainer/api";
+import type { TerminalRef } from "./terminal";
+import { WebContainer, type WebContainerProcess } from "@webcontainer/api";
 import { TemplateFolder } from "@/modules/playground/lib/path-to-json";
 import dynamic from "next/dynamic";
 
@@ -34,6 +35,7 @@ export interface WebContainerPreviewHandle {
 
 // npm install inside a WebContainer can take minutes for heavy starters
 // (react-scripts, next). Fail loudly instead of spinning forever.
+const installedManifests = new WeakMap<WebContainer, string>();
 const INSTALL_TIMEOUT_MS = 8 * 60 * 1000;
 const SERVER_READY_TIMEOUT_MS = 90 * 1000;
 
@@ -54,7 +56,7 @@ const WebContainerPreview = forwardRef<WebContainerPreviewHandle, WebContainerPr
   const [setupError, setSetupError] = useState<string | null>(null);
   const [retryCount, setRetryCount] = useState(0);
 
-  const terminalRef = useRef<any>(null);
+  const terminalRef = useRef<TerminalRef | null>(null);
 
   // ---- refs (survive re-renders, never trigger effects) ----
   // idle -> running -> done. Guards the setup effect so templateData
@@ -63,12 +65,14 @@ const WebContainerPreview = forwardRef<WebContainerPreviewHandle, WebContainerPr
   const setupStatus = useRef<"idle" | "running" | "done">("idle");
   const previewReadyRef = useRef(false);
   const prevResetKey = useRef<boolean | number>(forceResetup);
-  const startProcessRef = useRef<any>(null);
+  const startProcessRef = useRef<WebContainerProcess | null>(null);
   const serverReadyWaiterRef = useRef<{
     resolve: () => void;
     reject: (error: Error) => void;
   } | null>(null);
   // Terminal mounts lazily (dynamic import); buffer early logs.
+  const mounted = useRef(true);
+  const installer = useRef<WebContainerProcess | null>(null);
   const pendingLogs = useRef<string[]>([]);
 
   const log = useCallback((data: string) => {
@@ -93,7 +97,10 @@ const WebContainerPreview = forwardRef<WebContainerPreviewHandle, WebContainerPr
   // preview panel). Otherwise the orphaned server keeps its port and the
   // next mount spawns a second server that fails with EADDRINUSE.
   useEffect(() => {
+    mounted.current = true;
     return () => {
+      mounted.current = false;
+      installer.current?.kill();
       try {
         void startProcessRef.current?.kill?.();
       } catch {
@@ -156,6 +163,7 @@ const WebContainerPreview = forwardRef<WebContainerPreviewHandle, WebContainerPr
       serverReadyWaiterRef.current = { resolve, reject };
     });
     const startProcess = await instance.spawn("npm", ["run", scriptToRun]);
+    if (!mounted.current) { startProcess.kill(); return }
     startProcessRef.current = startProcess;
 
     startProcess.output
@@ -211,7 +219,7 @@ const WebContainerPreview = forwardRef<WebContainerPreviewHandle, WebContainerPr
       if (setupStatus.current === "running") return;
       setSetupError(null);
       try {
-        await bootDevServer();
+        if (mounted.current) await bootDevServer();
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         console.error("Error restarting dev server:", err);
@@ -229,7 +237,7 @@ const WebContainerPreview = forwardRef<WebContainerPreviewHandle, WebContainerPr
 
       // Manual reset (or retry): kill the old dev server and start over.
       if (setupStatus.current === "done") {
-        if (prevResetKey.current === forceResetup && retryCount === 0) return;
+        if (prevResetKey.current === forceResetup) return;
         prevResetKey.current = forceResetup;
         try {
           await startProcessRef.current?.kill?.();
@@ -268,13 +276,8 @@ const WebContainerPreview = forwardRef<WebContainerPreviewHandle, WebContainerPr
         // Step 3 — install (skip when node_modules already exists,
         // e.g. after "Reset Preview" or a remount)
         setCurrentStep(3);
-        let skipInstall = false;
-        try {
-          await instance.fs.readdir("node_modules");
-          skipInstall = true;
-        } catch {
-          skipInstall = false;
-        }
+        const fingerprint = JSON.stringify([files["package.json"], files["package-lock.json"]]);
+        const skipInstall = installedManifests.get(instance) === fingerprint;
 
         if (skipInstall) {
           log("📦 Dependencies already installed — skipping install\r\n");
@@ -294,6 +297,9 @@ const WebContainerPreview = forwardRef<WebContainerPreviewHandle, WebContainerPr
 
           const installProcess = await instance.spawn("npm", installArgs);
 
+          if (!mounted.current) { installProcess.kill(); return }
+          installer.current = installProcess;
+          let installTimer: ReturnType<typeof setTimeout> | undefined;
           installProcess.output
             .pipeTo(
               new WritableStream({
@@ -309,7 +315,7 @@ const WebContainerPreview = forwardRef<WebContainerPreviewHandle, WebContainerPr
             installExitCode = await Promise.race([
               installProcess.exit,
               new Promise<never>((_, reject) =>
-                setTimeout(
+                installTimer = setTimeout(
                   () => reject(new Error("npm install timed out after 8 minutes")),
                   INSTALL_TIMEOUT_MS
                 )
@@ -325,20 +331,21 @@ const WebContainerPreview = forwardRef<WebContainerPreviewHandle, WebContainerPr
               /* process may already be dead */
             }
             throw timeoutErr;
-          }
+          } finally { clearTimeout(installTimer); installer.current = null }
 
           if (installExitCode !== 0) {
             throw new Error(
               `Failed to install dependencies. Exit code: ${installExitCode}. Check the terminal output above for the failing package.`
             );
           }
+          installedManifests.set(instance, fingerprint);
           log("✅ Dependencies installed successfully\r\n");
         }
 
         // Step 4 — start dev server (prefer `dev` for HMR, else `start`,
         // else `serve` — e.g. the Vue starter only defines `serve`).
         setCurrentStep(4);
-        await bootDevServer();
+        if (mounted.current) await bootDevServer();
       } catch (err) {
         console.error("Error setting up container:", err);
         const message = err instanceof Error ? err.message : String(err);

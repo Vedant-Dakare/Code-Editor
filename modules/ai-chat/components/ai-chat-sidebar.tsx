@@ -12,7 +12,6 @@ import {
     User,
     Copy,
 
-    X,
 
     Code,
     Sparkles,
@@ -27,6 +26,7 @@ import {
     Filter,
     Download,
 } from "lucide-react";
+import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -41,13 +41,10 @@ import {
     DropdownMenu,
     DropdownMenuContent,
     DropdownMenuItem,
-    DropdownMenuSeparator,
     DropdownMenuTrigger,
-    DropdownMenuCheckboxItem,
 } from "@/components/ui/dropdown-menu";
 import "katex/dist/katex.min.css";
 import Image from "next/image";
-import Stream from "stream";
 
 interface ChatMessage {
     role: "user" | "assistant";
@@ -73,7 +70,7 @@ const MessageTypeIndicator: React.FC<{
     const getTypeConfig = (type?: string) => {
         switch (type) {
             case "code_review":
-                return { icon: Code, color: "text-blue-400", label: "Code Review" };
+                return { icon: Code, color: "text-emerald-400", label: "Code Review" };
             case "suggestion":
                 return {
                     icon: Sparkles,
@@ -121,9 +118,9 @@ export const AIChatSidePanel: React.FC<AIChatSidePanelProps> = ({
     >("chat");
     const [searchTerm, setSearchTerm] = useState("");
     const [filterType, setFilterType] = useState<string>("all");
-    const [autoSave, setAutoSave] = useState(true);
-    const [streamResponse, setStreamResponse] = useState(true);
-    const [model, setModel] = useState<string>("gpt-6");
+    const [chatError, setChatError] = useState("");
+    const pending = useRef<AbortController | null>(null);
+    useEffect(() => () => pending.current?.abort(), []);
 
     const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -153,9 +150,12 @@ export const AIChatSidePanel: React.FC<AIChatSidePanelProps> = ({
         }
     };
 
-   const handleSendMessage = async (e: React.FormEvent) => {
+   const handleSendMessage = async (e: React.SyntheticEvent) => {
     e.preventDefault();
-    if (!input.trim() || isLoading) return;
+    if (!input.trim() || pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    setChatError("");
 
     const messageType =
       chatMode === "chat"
@@ -182,7 +182,7 @@ export const AIChatSidePanel: React.FC<AIChatSidePanelProps> = ({
       const contextualMessage = getChatModePrompt(chatMode, input.trim());
 
       const response = await fetch("/api/chat", {
-        method: "POST",
+        method: "POST", signal: controller.signal,
         headers: {
           "Content-Type": "application/json",
         },
@@ -192,52 +192,47 @@ export const AIChatSidePanel: React.FC<AIChatSidePanelProps> = ({
             role: msg.role,
             content: msg.content,
           })),
-          stream: streamResponse,
+          stream: true,
           mode: chatMode,
-          model,
         }),
       });
 
-      if (response.ok) {
-        const data = await response.json();
-
-        setMessages((prev) => [
-          ...prev,
-          {
-            role: "assistant",
-            content: data.response,
-            timestamp: new Date(),
-            id: Date.now().toString(),
-            type: messageType,
-            tokens: data.tokens,
-            model: data.model || "AI Assistant",
-          },
-        ]);
-      } else {
-        setMessages((prev) => [
-          ...prev,
-          {
-            role: "assistant",
-            content:
-              "Sorry, I encountered an error while processing your request. Please try again.",
-            timestamp: new Date(),
-            id: Date.now().toString(),
-          },
-        ]);
+      if (!response.ok) {
+        const error = await response.json();
+        throw new Error(error.error || "Ollama could not complete this request.");
       }
+      if (!response.body) throw new Error("Ollama returned an empty response.");
+      const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+      const replyId = crypto.randomUUID();
+      let buffer = "";
+      let content = "";
+      let finished = false;
+      const timestamp = new Date();
+      while (!finished) {
+        const chunk = await reader.read();
+        buffer += chunk.value || "";
+        const lines = buffer.split("\n");
+        buffer = chunk.done ? "" : lines.pop() || "";
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          const event = JSON.parse(line);
+          if (event.error) throw new Error("Ollama stopped generating. Check the local model and retry.");
+          content += event.message?.content || "";
+          finished ||= event.done === true;
+          if (content) {
+            const reply: ChatMessage = {id: replyId, role: "assistant", type: messageType, timestamp,
+              content, model: event.model, tokens: event.eval_count};
+            setMessages(prev => prev.at(-1)?.id === replyId ? [...prev.slice(0,-1), reply] : [...prev, reply]);
+          }
+        }
+        if (chunk.done) break;
+      }
+      if (!finished || !content) throw new Error("Ollama stopped before completing the reply. Try again.");
     } catch (error) {
-      console.error("Error sending message:", error);
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: "assistant",
-          content:
-            "I'm having trouble connecting right now. Please check your internet connection and try again.",
-          timestamp: new Date(),
-          id: Date.now().toString(),
-        },
-      ]);
+      if (!controller.signal.aborted) setChatError(error instanceof Error ? error.message : "The chat connection was interrupted.");
     } finally {
+      controller.abort();
+      pending.current = null;
       setIsLoading(false);
     }
   };
@@ -270,36 +265,22 @@ export const AIChatSidePanel: React.FC<AIChatSidePanelProps> = ({
             return msg.content.toLowerCase().includes(searchTerm.toLowerCase())
         })
 
+    if (!isOpen) return null;
     return (
         <TooltipProvider>
-            <>
-                {/* Backdrop */}
-                <div
-                    className={cn(
-                        "fixed inset-0 bg-black/50 backdrop-blur-sm z-40 transition-opacity duration-300",
-                        isOpen ? "opacity-100" : "opacity-0 pointer-events-none"
-                    )}
-                    onClick={onClose}
-                />
-
-                {/* Side Panel */}
-                <div
-                    className={cn(
-                        "fixed right-0 top-0 h-full w-full max-w-6xl bg-zinc-950 border-l border-zinc-800 z-50 flex flex-col transition-transform duration-300 ease-out shadow-2xl",
-                        isOpen ? "translate-x-0" : "translate-x-full"
-                    )}
-                >
+            <Sheet open={isOpen} onOpenChange={open => { if (!open) onClose() }}>
+                <SheetContent aria-describedby={undefined} className="h-dvh w-full gap-0 border-zinc-800 bg-zinc-950 p-0 text-zinc-100 sm:max-w-2xl">
                     {/* Enhanced Header */}
                     <div className="shrink-0 border-b border-zinc-800 bg-zinc-900/80 backdrop-blur-sm">
-                        <div className="flex items-center justify-between p-6">
+                        <div className="flex items-center justify-between p-5 pr-14">
                             <div className="flex items-center gap-3">
                                 <div className="relative w-10 h-10 border rounded-full flex flex-col justify-center items-center">
                                     <Image src={"/logo.svg"} alt="Logo" width={28} height={28} />
                                 </div>
                                 <div>
-                                    <h2 className="text-lg font-semibold text-zinc-100">
-                                        Enhanced AI Assistant
-                                    </h2>
+                                    <SheetTitle className="text-lg font-semibold text-zinc-100">
+                                        Coding assistant
+                                    </SheetTitle>
                                     <p className="text-sm text-zinc-400">
                                         {messages.length} messages
                                     </p>
@@ -317,44 +298,24 @@ export const AIChatSidePanel: React.FC<AIChatSidePanelProps> = ({
                                         </Button>
                                     </DropdownMenuTrigger>
                                     <DropdownMenuContent align="end">
-                                        <DropdownMenuCheckboxItem
-                                            checked={autoSave}
-                                            onCheckedChange={setAutoSave}
-                                        >
-                                            Auto-save conversations
-                                        </DropdownMenuCheckboxItem>
-                                        <DropdownMenuCheckboxItem
-                                            checked={streamResponse}
-                                            onCheckedChange={setStreamResponse}
-                                        >
-                                            Stream responses
-                                        </DropdownMenuCheckboxItem>
-                                        <DropdownMenuSeparator />
                                         <DropdownMenuItem onClick={exportChat}>
                                             <Download className="h-4 w-4 mr-2" />
                                             Export Chat
                                         </DropdownMenuItem>
-                                        <DropdownMenuItem onClick={() => setMessages([])}>
+                                        <DropdownMenuItem disabled={isLoading} onClick={() => {setMessages([]); setChatError("")}}>
                                             Clear All Messages
                                         </DropdownMenuItem>
                                     </DropdownMenuContent>
                                 </DropdownMenu>
 
-                                <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    onClick={onClose}
-                                    className="h-8 w-8 p-0 text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800"
-                                >
-                                    <X className="h-4 w-4" />
-                                </Button>
+
                             </div>
                         </div>
 
                         {/* Enhanced Controls */}
                         <Tabs
                             value={chatMode}
-                            onValueChange={(value) => setChatMode(value as any)}
+                            onValueChange={(value) => setChatMode(value as typeof chatMode)}
                             className="px-6"
                         >
                             <div className="flex items-center justify-between mb-4">
@@ -384,18 +345,6 @@ export const AIChatSidePanel: React.FC<AIChatSidePanelProps> = ({
                                 </TabsList>
 
                                 <div className="flex items-center gap-2">
-                                    <div className="hidden sm:flex items-center gap-2 text-xs text-zinc-400">
-                                        <span className="text-zinc-500">Model:</span>
-                                        <select
-                                            value={model}
-                                            onChange={(e) => setModel(e.target.value)}
-                                            className="bg-zinc-900/60 border border-zinc-800 rounded px-2 py-1 text-zinc-200 focus:outline-none"
-                                        >
-                                            <option value="gpt-6">gpt-6</option>
-                                            <option value="codellama">codellama</option>
-                                            <option value="llama2">llama2</option>
-                                        </select>
-                                    </div>
                                     <div className="relative">
                                         <Search className="absolute left-2 top-1/2 transform -translate-y-1/2 h-3 w-3 text-zinc-500" />
                                         <Input
@@ -450,7 +399,7 @@ export const AIChatSidePanel: React.FC<AIChatSidePanelProps> = ({
                                         <Brain className="h-8 w-8 text-zinc-400" />
                                     </div>
                                     <h3 className="text-xl font-semibold mb-3 text-zinc-300">
-                                        Enhanced AI Assistant
+                                        Coding assistant
                                     </h3>
                                     <p className="text-zinc-400 max-w-md mx-auto leading-relaxed mb-6">
                                         Advanced AI coding assistant with comprehensive analysis
@@ -512,22 +461,8 @@ export const AIChatSidePanel: React.FC<AIChatSidePanelProps> = ({
                                                     remarkPlugins={[remarkGfm, remarkMath]}
                                                     rehypePlugins={[rehypeKatex]}
                                                     components={{
-                                                        code: ({ children, className, inline }) => {
-                                                            if (inline) {
-                                                                return (
-                                                                    <code className="bg-zinc-800 px-1 py-0.5 rounded text-sm">
-                                                                        {children}
-                                                                    </code>
-                                                                );
-                                                            }
-                                                            return (
-                                                                <div className="bg-zinc-800 rounded-lg p-4 my-4">
-                                                                    <pre className="text-sm text-zinc-100 overflow-x-auto">
-                                                                        <code className={className}>{children}</code>
-                                                                    </pre>
-                                                                </div>
-                                                            );
-                                                        },
+                                                        code: ({ children, className }) => <code className={className}>{children}</code>,
+                                                        pre: ({ children }) => <pre className="overflow-x-auto rounded-lg bg-zinc-800 p-4">{children}</pre>,
                                                     }}
                                                 >
                                                     {msg.content}
@@ -543,7 +478,7 @@ export const AIChatSidePanel: React.FC<AIChatSidePanelProps> = ({
                                                     <Button
                                                         variant="ghost"
                                                         size="sm"
-                                                        onClick={() =>
+                                                        aria-label="Copy message" onClick={() =>
                                                             navigator.clipboard.writeText(msg.content)
                                                         }
                                                         className="h-6 w-6 p-0 text-zinc-400 hover:text-zinc-200"
@@ -553,7 +488,7 @@ export const AIChatSidePanel: React.FC<AIChatSidePanelProps> = ({
                                                     <Button
                                                         variant="ghost"
                                                         size="sm"
-                                                        onClick={() => setInput(msg.content)}
+                                                        aria-label="Reuse message" onClick={() => setInput(msg.content)}
                                                         className="h-6 w-6 p-0 text-zinc-400 hover:text-zinc-200"
                                                     >
                                                         <RefreshCw className="h-3 w-3" />
@@ -573,13 +508,14 @@ export const AIChatSidePanel: React.FC<AIChatSidePanelProps> = ({
                                 </div>
                             ))}
 
-                            {isLoading && (
+                            {chatError && <p role="alert" className="m-3 rounded-lg border border-amber-800 bg-amber-950 p-3 text-sm text-amber-100">{chatError}</p>}
+                            {isLoading && messages.at(-1)?.role !== "assistant" && (
                                 <div className="flex items-start gap-4 justify-start">
                                     <div className="relative w-10 h-10 border rounded-full flex flex-col justify-center items-center">
                                         <Brain className="h-5 w-5 text-zinc-400" />
                                     </div>
                                     <div className="bg-zinc-900/80 backdrop-blur-sm border border-zinc-800/50 p-5 rounded-xl rounded-bl-md flex items-center gap-3">
-                                        <Loader2 className="h-4 w-4 animate-spin text-blue-400" />
+                                        <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
                                         <span className="text-sm text-zinc-300">
                                             {chatMode === "review"
                                                 ? "Analyzing code structure and patterns..."
@@ -618,23 +554,23 @@ export const AIChatSidePanel: React.FC<AIChatSidePanelProps> = ({
                                     onChange={(e) => setInput(e.target.value)}
                                     onKeyDown={(e) => {
                                         if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-                                            handleSendMessage(e as any);
+                                            handleSendMessage(e);
                                         }
                                     }}
                                     disabled={isLoading}
-                                    className="min-h-[44px] max-h-32 bg-zinc-800/50 border-zinc-700/50 text-zinc-100 placeholder-zinc-500 focus:border-blue-500 focus:ring-blue-500/20 resize-none pr-20"
+                                    className="min-h-[44px] max-h-32 bg-zinc-800/50 border-zinc-700/50 text-zinc-100 placeholder-zinc-500 focus:border-emerald-400 focus:ring-emerald-400/20 resize-none pr-20"
                                     rows={1}
                                 />
                                 <div className="absolute right-3 bottom-3 flex items-center gap-2">
                                     <kbd className="hidden sm:inline-block px-1.5 py-0.5 text-xs text-zinc-500 bg-zinc-800 border border-zinc-700 rounded">
-                                        ⌘↵
+                                        Ã¢Å’ËœÃ¢â€ Âµ
                                     </kbd>
                                 </div>
                             </div>
                             <Button
-                                type="submit"
+                                type="submit" aria-label="Send message"
                                 disabled={isLoading || !input.trim()}
-                                className="h-11 px-4 bg-blue-600 hover:bg-blue-700 text-white border-0 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                                className="h-11 px-4 bg-emerald-700 hover:bg-emerald-800 text-white border-0 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                             >
                                 {isLoading ? (
                                     <Loader2 className="h-4 w-4 animate-spin" />
@@ -644,8 +580,8 @@ export const AIChatSidePanel: React.FC<AIChatSidePanelProps> = ({
                             </Button>
                         </div>
                     </form>
-                </div>
-            </>
+                </SheetContent>
+            </Sheet>
         </TooltipProvider>
     );
 };

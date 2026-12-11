@@ -2,7 +2,7 @@
 "use client"
 
 import Image from "next/image"
-import { format, set } from "date-fns"
+import { format } from "date-fns"
 import type { Project } from "../types"
 import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -46,7 +46,7 @@ interface ProjectTableProps {
   projects: Project[]
   onUpdateProject?: (id: string, data: { title: string; description: string }) => Promise<void>
   onDeleteProject?: (id: string) => Promise<void>
-  onDuplicateProject?: (id: string) => Promise<void>
+  onDuplicateProject?: (id: string) => Promise<unknown>
   onMarkasFavorite?: (id: string) => Promise<void>
 }
 
@@ -60,14 +60,12 @@ export default function ProjectTable({
   onUpdateProject,
   onDeleteProject,
   onDuplicateProject,
-  onMarkasFavorite,
 }: ProjectTableProps) {
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
   const [editDialogOpen, setEditDialogOpen] = useState(false)
   const [selectedProject, setSelectedProject] = useState<Project | null>(null)
   const [editData, setEditData] = useState<EditProjectData>({ title: "", description: "" })
   const [isLoading, setIsLoading] = useState(false)
-  const [favoutrie, setFavourite] = useState(false)
   
   const handleEditClick = (project: Project) => {
     setSelectedProject(project)
@@ -99,10 +97,6 @@ export default function ProjectTable({
       finally{
         setIsLoading(false);
       }
-  }
-
-  const handleMarkasFavorite = async (project: Project) => {
-   //    Write your logic here
   }
 
   const handleDeleteProject = async () => {
@@ -139,15 +133,15 @@ export default function ProjectTable({
     }
   }
 
-  const copyProjectUrl = (projectId: string) => {
+  const copyProjectUrl = async (projectId: string) => {
     const url = `${window.location.origin}/playground/${projectId}`;
-    navigator.clipboard.writeText(url);   
+    try { await navigator.clipboard.writeText(url) } catch { toast.error("Clipboard unavailable"); return }
     toast.success("Project URL copied to clipboard");
   }
 
   return (
     <>
-      <div className="border rounded-lg overflow-hidden">
+      <div className="studio-table border rounded-xl overflow-hidden bg-card">
         <Table>
           <TableHeader>
             <TableRow>
@@ -166,11 +160,11 @@ export default function ProjectTable({
                     <Link href={`/playground/${project.id}`} className="hover:underline">
                       <span className="font-semibold">{project.title}</span>
                     </Link>
-                    <span className="text-sm text-gray-500 line-clamp-1">{project.description}</span>
+                    <span className="text-sm text-muted-foreground line-clamp-1">{project.description}</span>
                   </div>
                 </TableCell>
                 <TableCell>
-                  <Badge variant="outline" className="bg-[#E93F3F15] text-[#E93F3F] border-[#E93F3F]">
+                  <Badge variant="outline" className="bg-muted text-foreground border-border">
                     {project.template}
                   </Badge>
                 </TableCell>
@@ -179,7 +173,7 @@ export default function ProjectTable({
                   <div className="flex items-center gap-2">
                     <div className="w-8 h-8 rounded-full overflow-hidden">
                       <Image
-                        src={project.user.image || "/placeholder.svg"}
+                        src={project.user.image || "/logo.svg"}
                         alt={project.user.name || "User"}
                         width={32}
                         height={32}
@@ -249,7 +243,7 @@ export default function ProjectTable({
           <DialogHeader>
             <DialogTitle>Edit Project</DialogTitle>
             <DialogDescription>
-              Make changes to your project details here. Click save when you're done.
+              Make changes to your project details here. Save your changes to update the workspace.
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-4 py-4">
@@ -290,7 +284,7 @@ export default function ProjectTable({
           <AlertDialogHeader>
             <AlertDialogTitle>Delete Project</AlertDialogTitle>
             <AlertDialogDescription>
-              Are you sure you want to delete "{selectedProject?.title}"? This action cannot be undone. All files and
+              Are you sure you want to delete &ldquo;{selectedProject?.title}&rdquo;? This action cannot be undone. All files and
               data associated with this project will be permanently removed.
             </AlertDialogDescription>
           </AlertDialogHeader>

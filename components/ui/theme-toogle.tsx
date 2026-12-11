@@ -1,34 +1,19 @@
+"use client"
+import { useSyncExternalStore } from "react"
+import { useTheme } from "next-themes"
+import { Moon, Sun } from "lucide-react"
 
-"use client";
+const subscribe = () => () => {}
+const onClient = () => true
+const onServer = () => false
 
-import { useTheme } from "next-themes";
-import { useEffect , useState } from "react";
-import { Moon, Sun, SunMoon } from "lucide-react";
-
-
-export function ThemeToggle(){
-    const {setTheme , theme} = useTheme();
-    const [mounted , setMounted] = useState(false);
-
-    useEffect(() => {
-        setMounted(true);
-    } , []);
-
-    if(!mounted){
-        return null;
-    }
-
-    return (
-        <div 
-        className="cursor-pointer"
-        onClick={()=>{
-            setTheme(theme === "light" ? "dark" : "light");
-        }}
-        >
-            {
-                theme === "light" ? (<Moon className="h-5 w-5 text-black"/>) : (<Sun className="h-5 w-5 text-white" color="white"/>)
-            }
-        </div>
-    )
+export function ThemeToggle() {
+  const {resolvedTheme, setTheme} = useTheme()
+  const mounted = useSyncExternalStore(subscribe, onClient, onServer)
+  const dark = mounted && resolvedTheme === "dark"
+  return <button type="button" role="switch" aria-checked={dark} aria-label="Dark mode"
+    title={dark ? "Switch to light mode" : "Switch to dark mode"}
+    className="appearance-switch" onClick={() => setTheme(dark ? "light" : "dark")}>
+    <span className="appearance-track" aria-hidden="true"><Sun size={15}/><Moon size={15}/></span>
+  </button>
 }
-

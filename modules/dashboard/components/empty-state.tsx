@@ -1,13 +1,8 @@
-import React from 'react'
-
-function EmptyState() {
-  return (
-    <div className="flex flex-col items-center justify-center py-16">
-        <img src="/empty-state.svg" alt="No projects" className='w-48 h-48 mb-4' />
-        <h2 className='text-xl font-semibold text-gray-500'>No Project Found</h2>
-        <p className='text-gray-500'>Create a new project to get started</p>
-    </div>
-  )
+import { FolderCode } from "lucide-react"
+export default function EmptyState() {
+  return <section className="rounded-2xl border border-dashed bg-card p-10 text-center sm:p-16">
+    <FolderCode className="mx-auto mb-5 size-9 text-primary" />
+    <h2 className="text-xl font-semibold tracking-tight">Create your first playground</h2>
+    <p className="mt-2 text-sm text-muted-foreground">Choose New playground to start from a framework template.</p>
+  </section>
 }
-
-export default EmptyState

@@ -11,20 +11,22 @@ import { useFileExplorer } from '@/modules/playground/hooks/useFileExplorer'
 import { TemplateFile, TemplateFolder } from '@/modules/playground/lib/path-to-json'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { Button } from '@/components/ui/button'
-import { AlertCircle, Bot, FileText, FolderOpen, Save, Settings, X } from 'lucide-react'
+import { AlertCircle, ArrowLeft, FileText, FolderOpen, Save, Settings, X } from 'lucide-react'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from '@/components/ui/resizable'
 import {PlaygroundEditor} from '@/modules/playground/components/playground-editor'
 import { useWebContainer } from '@/modules/webcontainers/hooks/useWebContainer'
 import WebContainerPreview, { type WebContainerPreviewHandle } from '@/modules/webcontainers/components/webcontainer-preview'
-import LoadingStep from '@/modules/playground/components/loader'
+import { useIsMobile } from "@/hooks/use-mobile"
+import { mergeFileEdits } from "@/modules/playground/lib/save-tree"
 import { resolveContainerPath } from '@/modules/playground/lib'
 import { toast } from 'sonner'
 import ToggleAI from '@/modules/playground/components/toogle-ai'
-import { useAISuggestions } from '@/modules/playground/hooks/useAISuggesstion'
+import Link from "next/link"
 
 const MainPlaygroundPage = () => {
+  const mobile = useIsMobile()
   const { id } = useParams<{ id: string }>()
 
   const [isPreviewVisible, setIsPreviewVisible] = useState(true)
@@ -32,7 +34,8 @@ const MainPlaygroundPage = () => {
 
   const { playgroundData, isLoading, templateData, error, saveTemplateData } = usePlayground(id!)
 
-  const aiSuggestions = useAISuggestions()
+  const [suggestionsEnabled, setSuggestionsEnabled] = useState(true)
+  const [suggestionLoading, setSuggestionLoading] = useState(false)
 
 
   const {
@@ -43,7 +46,6 @@ const MainPlaygroundPage = () => {
     setTemplateData,
     setActiveFileId,
     setPlaygroundId,
-    setOpenFiles,
     closeFile,
 
     handleAddFile,
@@ -61,12 +63,12 @@ const MainPlaygroundPage = () => {
     error: containerError,
     instance,
     writeFileSync
-    // @ts-ignore
+
   } = useWebContainer({templateData})
 
-  const lastSyncedContent = useRef<Map<string, string>>(new Map());
+
   const previewRef = useRef<WebContainerPreviewHandle | null>(null);
-  const syncTimer = useRef<NodeJS.Timeout | null>(null);
+  const syncTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 
   useEffect(() => { setPlaygroundId(id) }, [id, setPlaygroundId])
   useEffect(() => {
@@ -77,7 +79,7 @@ const MainPlaygroundPage = () => {
 
   // Does the project's server reload on file writes? `dev` scripts (Next,
   // Vite, tsx --watch, ...) and known HMR servers pick up writes instantly.
-  // Plain `node server.js` servers (e.g. the Express starter) don't — they
+  // Plain `node server.js` servers (e.g. the Express starter) don't â€” they
   // must be restarted for edits to take effect.
   const serverWatchesFiles = useCallback(async (): Promise<boolean> => {
     try {
@@ -87,7 +89,7 @@ const MainPlaygroundPage = () => {
       const cmd = `${scripts.dev ?? ""} ${scripts.start ?? ""} ${scripts.serve ?? ""}`;
       return /watch|nodemon|tsx\s|vite|next(?:\s|$)|react-scripts|vue-cli-service|ng\s+serve/i.test(cmd);
     } catch {
-      // Unknown project shape — assume HMR so we never disruptively restart.
+      // Unknown project shape â€” assume HMR so we never disruptively restart.
       return true;
     }
   }, [instance]);
@@ -123,15 +125,18 @@ const MainPlaygroundPage = () => {
     const file = state.openFiles.find((f) => f.id === fileId);
     if (!file || !instance) return;
     const containerPath = resolveContainerPath(file);
-    if (syncTimer.current) clearTimeout(syncTimer.current);
-    syncTimer.current = setTimeout(() => {
+    clearTimeout(syncTimers.current.get(fileId));
+    syncTimers.current.set(fileId, setTimeout(() => {
+      syncTimers.current.delete(fileId);
+      if (!useFileExplorer.getState().openFiles.some(open => open.id === fileId)) return;
       void syncFileToContainer(containerPath, value);
-    }, 1000);
+    }, 1000));
   }, [updateFileContent, instance, syncFileToContainer]);
 
   // Drop any pending live-sync on unmount (container is torn down anyway).
-  useEffect(() => () => {
-    if (syncTimer.current) clearTimeout(syncTimer.current);
+  useEffect(() => {
+    const timers = syncTimers.current;
+    return () => timers.forEach(clearTimeout);
   }, []);
 
   const wrappedHandleAddFile = useCallback(
@@ -156,16 +161,16 @@ const MainPlaygroundPage = () => {
 
   const wrappedHandleDeleteFile = useCallback(
     (file: TemplateFile, parentPath: string) => {
-      return handleDeleteFile(file, parentPath, saveTemplateData);
+      return handleDeleteFile(file, parentPath, saveTemplateData, instance);
     },
-    [handleDeleteFile, saveTemplateData]
+    [handleDeleteFile, saveTemplateData, instance]
   );
 
   const wrappedHandleDeleteFolder = useCallback(
     (folder: TemplateFolder, parentPath: string) => {
-      return handleDeleteFolder(folder, parentPath, saveTemplateData);
+      return handleDeleteFolder(folder, parentPath, saveTemplateData, instance);
     },
-    [handleDeleteFolder, saveTemplateData]
+    [handleDeleteFolder, saveTemplateData, instance]
   );
 
   const wrappedHandleRenameFile = useCallback(
@@ -180,10 +185,10 @@ const MainPlaygroundPage = () => {
         newFilename,
         newExtension,
         parentPath,
-        saveTemplateData
+        saveTemplateData, instance
       );
     },
-    [handleRenameFile, saveTemplateData]
+    [handleRenameFile, saveTemplateData, instance]
   );
 
   const wrappedHandleRenameFolder = useCallback(
@@ -192,134 +197,56 @@ const MainPlaygroundPage = () => {
         folder,
         newFolderName,
         parentPath,
-        saveTemplateData
+        saveTemplateData, instance
       );
     },
-    [handleRenameFolder, saveTemplateData]
+    [handleRenameFolder, saveTemplateData, instance]
   );
   
 
   const activeFile = openFiles.find(file => file.id === activeFileId) || null
   const hasUnsavedChanges = openFiles.some((file) => file.hasUnsavedChanges)
 
-  const handleFileSelect = (file: TemplateFile) => {
-    openFile(file)
+  useEffect(() => {
+    if (!hasUnsavedChanges) return
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = "" }
+    window.addEventListener("beforeunload", warn)
+    return () => window.removeEventListener("beforeunload", warn)
+  }, [hasUnsavedChanges])
+
+  const handleFileSelect = (file: TemplateFile, path: string) => {
+    openFile(file, path)
   }
 
-  const handleSave = useCallback(async(fileId?:string, opts?: { restart?: boolean }) => {
-    const targetFile = fileId || activeFileId
-    if(!targetFile) return ;
-
-    const fileToSave = openFiles.find((f) => f.id === targetFile);
-    if(!fileToSave)return ;
-
-    const latestTemplateData = useFileExplorer.getState().templateData
-    if(!latestTemplateData)return ;
-
-    // A manual save supersedes any pending debounced live-sync for this file.
-    if (syncTimer.current) {
-      clearTimeout(syncTimer.current);
-      syncTimer.current = null;
-    }
-
+  const saving = useRef(false)
+  const saveFiles = useCallback(async (all: boolean) => {
+    const state = useFileExplorer.getState()
+    if (saving.current || state.playgroundId !== id || !state.templateData) return
+    const files = state.openFiles.filter(f => f.hasUnsavedChanges && (all || f.id === state.activeFileId))
+    if (!files.length) return
+    saving.current = true
     try {
-      // The open-file id IS the container-relative path (e.g. `src/App.tsx`),
-      // so same-named files in different folders resolve to the right file —
-      // matching by filename alone (as before) could update the wrong one.
-      const containerPath = resolveContainerPath(fileToSave);
-      const pathParts = containerPath.split("/").filter(Boolean);
-
-      const updatedTemplateData = JSON.parse(
-        JSON.stringify(latestTemplateData)
-      );
-
-      // @ts-ignore
-          const updateFileByPath = (items: any[], parts: string[]): any[] =>
-            // @ts-ignore
-          items.map((item) => {
-            if ("folderName" in item) {
-              if (parts.length > 1 && item.folderName === parts[0]) {
-                return { ...item, items: updateFileByPath(item.items, parts.slice(1)) };
-              }
-              return item;
-            }
-            const key = `${item.filename}${item.fileExtension ? `.${item.fileExtension}` : ""}`;
-            if (parts.length === 1 && key === parts[0]) {
-              return { ...item, content: fileToSave.content };
-            }
-            return item;
-          });
-        updatedTemplateData.items = updateFileByPath(
-          updatedTemplateData.items,
-          pathParts
-        );
-
-        // Sync with WebContainer (creates parent folders as needed)
-        if (writeFileSync) {
-          await writeFileSync(containerPath, fileToSave.content);
-          lastSyncedContent.current.set(fileToSave.id, fileToSave.content);
-        }
-
-        // Plain `node` servers don't watch files — restart so the save applies.
-        if (opts?.restart !== false) {
-          await restartServerIfNeeded();
-        }
-
-        await saveTemplateData(updatedTemplateData);
-        setTemplateData(updatedTemplateData);
-
-        // Update open files
-        const updatedOpenFiles = openFiles.map((f) =>
-          f.id === targetFile
-            ? {
-                ...f,
-                content: fileToSave.content,
-                originalContent: fileToSave.content,
-                hasUnsavedChanges: false,
-              }
-            : f
-        );
-        setOpenFiles(updatedOpenFiles);
-
-        toast.success(
-          `Saved ${fileToSave.filename}.${fileToSave.fileExtension}`
-        );
-
-    } catch (error) {
-         console.error("Error saving file:", error);
-        toast.error(
-          `Failed to save ${fileToSave.filename}.${fileToSave.fileExtension}`
-        );
-        throw error;
+      const tree = mergeFileEdits(state.templateData, files)
+      await saveTemplateData(tree)
+      const current = useFileExplorer.getState()
+      if (current.playgroundId !== id) return
+      current.setTemplateData(tree)
+      current.setOpenFiles(current.openFiles.map(f => {
+        const saved = files.find(entry => entry.id === f.id)
+        return saved ? { ...f, originalContent: saved.content, hasUnsavedChanges: f.content !== saved.content } : f
+      }))
+      toast.success(files.length === 1 ? "File saved" : files.length + " files saved")
+      if (instance) {
+        try {
+          await Promise.all(files.map(f => writeFileSync(f.id, current.openFiles.find(open => open.id === f.id)?.content ?? f.content)))
+          await restartServerIfNeeded()
+        } catch { toast.warning("Saved to workspace. Reset preview to refresh it.") }
       }
-  },[
-    activeFileId,
-    openFiles,
-    writeFileSync,
-    saveTemplateData,
-    setTemplateData,
-    setOpenFiles,
-    restartServerIfNeeded
-  ])
-
-   const handleSaveAll = useCallback(async () => {
-    const unsavedFiles = openFiles.filter((f) => f.hasUnsavedChanges);
-
-    if (unsavedFiles.length === 0) {
-      toast.info("No unsaved changes");
-      return;
-    }
-
-    try {
-      // Save all files first, then restart the server once (instead of once
-      // per file) for non-watching servers like plain Express.
-      await Promise.all(unsavedFiles.map((f) => handleSave(f.id, { restart: false })));
-      await restartServerIfNeeded();
-      toast.success(`Saved ${unsavedFiles.length} file(s)`);
-    } catch (error) {
-      toast.error("Failed to save some files");
-    }
-  }, [openFiles, handleSave, restartServerIfNeeded]);
+    } catch { toast.error("Save failed. Your edits are still open.") }
+    finally { saving.current = false }
+  }, [id, instance, restartServerIfNeeded, saveTemplateData, writeFileSync])
+  const handleSave = useCallback(() => saveFiles(false), [saveFiles])
+  const handleSaveAll = useCallback(() => saveFiles(true), [saveFiles])
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) =>{
@@ -344,14 +271,19 @@ const MainPlaygroundPage = () => {
     return () => window.removeEventListener('keydown',handleKeyDown)
   },[handleSave, handleSaveAll])
 
+  const projectsLink = <Link href="/dashboard" className="projects-return" onNavigate={event => {
+    if (hasUnsavedChanges && !window.confirm("Leave this playground and discard unsaved edits?")) event.preventDefault()
+  }}><ArrowLeft size={15} aria-hidden="true" /> All projects</Link>
+
   if (error) {
     return (
       <div className="flex flex-col items-center justify-center h-[calc(100vh-4rem)] p-4">
+        {projectsLink}
         <AlertCircle className="h-12 w-12 text-red-500 mb-4" />
         <h2 className="text-xl font-semibold text-red-600 mb-2">
           Something went wrong
         </h2>
-        <p className="text-gray-600 mb-4">{error}</p>
+        <p className="text-muted-foreground mb-4">{error}</p>
         <Button onClick={() => window.location.reload()} variant="destructive">
           Try Again
         </Button>
@@ -363,22 +295,13 @@ const MainPlaygroundPage = () => {
   if (isLoading) {
     return (
       <div className="flex flex-col items-center justify-center h-[calc(100vh-4rem)] p-4">
-        <div className="w-full max-w-md p-6 rounded-lg shadow-sm border">
+        <div className="w-full max-w-md p-6 rounded-xl bg-card shadow-sm border">
           <h2 className="text-xl font-semibold mb-6 text-center">
             Loading Playground
           </h2>
           <div className="mb-8">
-            <LoadingStep
-              currentStep={1}
-              step={1}
-              label="Loading playground data"
-            />
-            <LoadingStep
-              currentStep={2}
-              step={2}
-              label="Setting up environment"
-            />
-            <LoadingStep currentStep={3} step={3} label="Ready to code" />
+            <p role="status">Opening your files…</p>
+            {projectsLink}
           </div>
         </div>
       </div>
@@ -389,6 +312,7 @@ const MainPlaygroundPage = () => {
   if (!templateData) {
     return (
       <div className="flex flex-col items-center justify-center h-[calc(100vh-4rem)] p-4">
+        {projectsLink}
         <FolderOpen className="h-12 w-12 text-amber-500 mb-4" />
         <h2 className="text-xl font-semibold text-amber-600 mb-2">
           No template data available
@@ -415,33 +339,34 @@ const MainPlaygroundPage = () => {
           onRenameFile={wrappedHandleRenameFile}
           onRenameFolder={wrappedHandleRenameFolder}
         />
-        <SidebarInset>
-          <header className='flex h-16 shrink-0 items-center gap-2 border-b px-4'>
+        <SidebarInset className="h-dvh min-w-0">
+          <header className='editor-toolbar flex min-h-16 flex-wrap shrink-0 items-center gap-2 border-b px-2 py-2 sm:px-4'>
+            {projectsLink}
             <SidebarTrigger className='-ml-1' />
             <Separator orientation='vertical' className='mr-2 h-4' />
-            <div className='flex flex-1 items-center gap-2'>
-              <div className='flex flex-col flex-1'>
-                <h1 className=' text-sm font-medium'>
+            <div className='flex min-w-0 flex-1 flex-wrap items-center gap-2'>
+              <div className='flex min-w-0 flex-1 flex-col'>
+                <h1 className='truncate text-sm font-medium'>
                   {playgroundData?.title || "Code Playground"}
                 </h1>
-                <p className='text-xs text-muted-foreground'>
-                  {openFiles.length} File(s) Open
+                <p className='font-mono text-xs text-muted-foreground'>
+                  {openFiles.length} open
                   {hasUnsavedChanges && " Unsaved Changes"}
 
                 </p>
               </div>
 
 
-              <div className='flex items-center gap-1'>
+              <div className='editor-actions flex flex-wrap items-center gap-1'>
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <Button
                       size="sm"
                       variant="outline"
                       onClick={() => handleSave()}
-                      disabled={!hasUnsavedChanges}
+                      disabled={!activeFile?.hasUnsavedChanges}
                     >
-                      <Save className="h-4 w-4" /> All
+                      <Save className="h-4 w-4" /> Save file
                     </Button>
                   </TooltipTrigger>
                   <TooltipContent>Save (Ctrl+S)</TooltipContent>
@@ -455,22 +380,22 @@ const MainPlaygroundPage = () => {
                       onClick={handleSaveAll}
                       disabled={!hasUnsavedChanges}
                     >
-                      <Save className="h-4 w-4" /> All
+                      <Save className="h-4 w-4" /> Save all
                     </Button>
                   </TooltipTrigger>
                   <TooltipContent>Save All(Ctrl+Shift+S)</TooltipContent>
                 </Tooltip>
 
                 <ToggleAI
-                  isEnabled={aiSuggestions.isEnabled}
-                  onToggle={aiSuggestions.toggleEnabled}
-                  suggestionLoading={aiSuggestions.isLoading}
+                  isEnabled={suggestionsEnabled}
+                  onToggle={setSuggestionsEnabled}
+                  suggestionLoading={suggestionLoading}
                 />
 
                 <DropdownMenu>
                   <DropdownMenuTrigger
                    asChild>
-                    <Button size="sm" variant="outline">
+                    <Button aria-label="Workspace settings" size="sm" variant="outline">
                       <Settings className="h-4 w-4" />
                     </Button>
                   </DropdownMenuTrigger>
@@ -498,39 +423,26 @@ const MainPlaygroundPage = () => {
             </div>
           </header>
 
-      <div className='h-[calc(100vh-4rem)]'>
+      <div className='min-h-0 flex-1'>
         {
           openFiles.length > 0 ? (
             <div className='h-full flex flex-col'>
-              <div className='border-b bg-muted/30'>
+              <div className='border-b bg-sidebar'>
                   <Tabs value={activeFileId || ""} onValueChange={setActiveFileId}>
                     <div className="flex items-center justify-between px-4 py-2">
-                      <TabsList className="h-8 bg-transparent p-0">
+                      <TabsList className="h-auto max-w-full justify-start gap-1 overflow-x-auto bg-transparent p-0">
                         {openFiles.map((file) => (
-                          <TabsTrigger
-                            key={file.id}
-                            value={file.id}
-                            className="relative h-8 px-3 data-[state=active]:bg-background data-[state=active]:shadow-sm group"
-                          >
-                            <div className="flex items-center gap-2">
-                              <FileText className="h-3 w-3" />
-                              <span>
-                                {file.filename}.{file.fileExtension}
-                              </span>
-                              {file.hasUnsavedChanges && (
-                                <span className="h-2 w-2 rounded-full bg-orange-500" />
-                              )}
-                              <span
-                                className="ml-2 h-4 w-4 hover:bg-destructive hover:text-destructive-foreground rounded-sm flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  closeFile(file.id);
-                                }}
-                              >
-                                <X className="h-3 w-3" />
-                              </span>
-                            </div>
-                          </TabsTrigger>
+                          <div key={file.id} className="inline-flex shrink-0 items-center rounded-md border bg-background">
+                            <TabsTrigger value={file.id} title={file.id} className="h-8 gap-2 px-2">
+                              <FileText className="size-3" />
+                              {[file.filename, file.fileExtension].filter(Boolean).join(".")}
+                              {file.hasUnsavedChanges && <span aria-label="Unsaved changes" className="size-2 rounded-full bg-amber-500" />}
+                            </TabsTrigger>
+                            <button type="button" aria-label={"Close " + file.id} onClick={() => closeFile(file.id)}
+                              className="rounded p-1 text-muted-foreground hover:bg-muted focus-visible:ring-2">
+                              <X className="size-3" />
+                            </button>
+                          </div>
                         ))}
                       </TabsList>
 
@@ -548,7 +460,7 @@ const MainPlaygroundPage = () => {
                   </Tabs>
               </div>
               <div className='flex-1'>
-                <ResizablePanelGroup direction="horizontal" className="h-full">
+                <ResizablePanelGroup direction={mobile ? "vertical" : "horizontal"} className="h-full">
                   <ResizablePanel defaultSize={isPreviewVisible ? 50 : 100}>
                     <PlaygroundEditor
                       activeFile={activeFile ?? undefined}
@@ -557,12 +469,9 @@ const MainPlaygroundPage = () => {
                       onContentChange={(value) =>
                         activeFileId && handleEditorChange(activeFileId, value)
                       }
-                      suggestion = {aiSuggestions.suggestion}
-                      suggestionLoading={aiSuggestions.isLoading}
-                      suggestionPosition={aiSuggestions.position}
-                      onAcceptSuggestion={(editor,monaco) => aiSuggestions.accepttSuggestion(editor,monaco)}
-                      onRejectSuggestion = {(editor) => aiSuggestions.rejectSuggestion(editor)}
-                      onTriggerSuggestion = {(type,editor) => aiSuggestions.fetchSuggestion(type,editor)}
+                      suggestionsEnabled={suggestionsEnabled}
+                      onLoadingChange={setSuggestionLoading}
+                      onSaveAll={handleSaveAll}
                     />
                   </ResizablePanel>
 
@@ -592,10 +501,10 @@ const MainPlaygroundPage = () => {
             </div>
           ) : (
             <div className='flex flex-col h-full items-center justify-center text-muted-foreground gap-4'>
-              <FileText className='h-16 w-16 text-gray-300'/>
+              <FileText className='h-16 w-16 text-primary/55'/>
               <div className='text-center'>
-                <p className='text-lg font-medium'>No Files Open</p>
-                <p className='text-sm text-gray-500'>Select a file form sidebar to start editing</p>
+                <p className='text-lg font-medium'>Open a file to start editing</p>
+                <p className='text-sm text-muted-foreground'>Select a file from the explorer to start editing.</p>
               </div>
             </div>
           )
@@ -608,4 +517,7 @@ const MainPlaygroundPage = () => {
   )
 }
 
-export default MainPlaygroundPage
+export default function PlaygroundRoute() {
+  const { id } = useParams<{ id: string }>()
+  return <MainPlaygroundPage key={id} />
+}

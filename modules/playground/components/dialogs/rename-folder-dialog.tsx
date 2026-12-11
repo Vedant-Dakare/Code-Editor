@@ -28,12 +28,6 @@ function RenameFolderDialog({
 }: RenameFolderDialogProps) {
   const [folderName, setFolderName] = React.useState(currentFolderName);
 
-  React.useEffect(() => {
-    if (isOpen) {
-      setFolderName(currentFolderName);
-    }
-  }, [isOpen, currentFolderName]);
-
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (folderName.trim()) {

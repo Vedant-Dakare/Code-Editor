@@ -8,6 +8,7 @@ export interface TemplateFile {
   filename: string;
   fileExtension: string;
   content: string;
+  encoding?: "base64";
 }
 
 /**
@@ -180,29 +181,23 @@ async function processDirectory(
         try {
           const stats = await fs.promises.stat(entryPath);
           const parsedPath = path.parse(entryName);
-          let content: string;
-          
-          // Check file size before reading content
           if (options.maxFileSize && stats.size > options.maxFileSize) {
-            content = `[File content not included: size (${stats.size} bytes) exceeds maximum allowed size (${options.maxFileSize} bytes)]`;
-          } else {
-            content = await fs.promises.readFile(entryPath, 'utf8');
+            throw new Error("Starter file exceeds the configured limit")
           }
-          
+          const bytes = await fs.promises.readFile(entryPath)
+          const decoded = bytes.toString("utf8")
+          const binary = bytes.includes(0) || !bytes.equals(Buffer.from(decoded, "utf8"))
+          const content = binary ? bytes.toString("base64") : decoded
+
           items.push({
             filename: parsedPath.name,
             fileExtension: parsedPath.ext.replace(/^\./, ''), // Remove leading dot
-            content
+            content,
+            ...(binary ? { encoding: "base64" as const } : {}),
           });
         } catch (error) {
           console.error(`Error reading file ${entryPath}:`, error);
-          // Still include the file but with an error message as content
-          const parsedPath = path.parse(entryName);
-          items.push({
-            filename: parsedPath.name,
-            fileExtension: parsedPath.ext.replace(/^\./, ''),
-            content: `Error reading file: ${(error as Error).message}`
-          });
+          throw new Error("Cannot load starter file: " + entryName);
         }
       }
       // Ignore other types of entries (symlinks, etc.)
@@ -240,7 +235,7 @@ export async function saveTemplateStructureToJson(
     await fs.promises.mkdir(outputDir, { recursive: true });
     
     // Write the JSON file
-    const data = await fs.promises.writeFile(
+    await fs.promises.writeFile(
       outputPath, 
       JSON.stringify(templateStructure, null, 2),
       'utf8'

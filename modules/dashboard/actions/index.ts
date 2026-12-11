@@ -1,153 +1,107 @@
-"use server";
+"use server"
 
-import { db } from "@/lib/db";
-import { currentUser } from "@/modules/auth/actions";
-import { revalidatePath } from "next/cache";
+import { cache } from "react"
+import { z } from "zod"
+import { revalidatePath } from "next/cache"
+import { currentUser } from "@/modules/auth/actions"
+import { db } from "@/lib/db"
 
-export const toggleStarMarked = async (playgroundId:string , isChecked:boolean) => {
-    const user = await currentUser();
-    const userId = user?.id;
-    if(!userId) {
-        throw new Error("User not authenticated");
-    }
+const metadata = z.object({
+  title: z.string().trim().min(1).max(160),
+  description: z.string().trim().max(4000).optional(),
+})
 
-    try {
-        if(isChecked){
-            await db.starMark.create({
-                data:{
-                    userId:userId!,
-                    playgroundId,
-                    isMarked: isChecked
-                },
-            })
-        }
-        else {
-            await db.starMark.delete({
-                where:{
-                    userId_playgroundId:{
-                        userId,
-                        playgroundId: playgroundId,
-                    },
-                },
-            });
-        }
-        revalidatePath("/dashboard");
-        return {success:true, error:null, isMarked: isChecked};
-    } catch (error) {
-        console.log(error);
-        return {success:false,error:"Failed to toggle star mark", isMarked: !isChecked};
-    }
+async function ownerId() {
+  const id = (await currentUser())?.id
+  if (!id) throw new Error("Sign in to access your workspace")
+  return id
 }
 
-export const getAllPlaygroundForUser = async () => {
-    const user = await currentUser();
+const listForRequest = cache(async () => {
+  const userId = await ownerId()
+  return db.playground.findMany({
+    where: { userId },
+    orderBy: { updatedAt: "desc" },
+    include: {
+      user: { select: { name: true, image: true, email: true } },
+      starmark: { where: { userId }, select: { isMarked: true } },
+    },
+  })
+})
 
-    try {
-        const playground = await db.playground.findMany({
-            where:{
-                userId: user?.id
-            },
-            include:{
-                user : true,
-                starmark:{
-                    where:{
-                        userId: user?.id!
-                    },
-                    select:{
-                        isMarked: true
-                    }
-                },
-            }
-        });
-        return playground
-    } catch (error) {
-        console.log(error);
-    }
-} 
-
-
-export const createPlayground = async(data: {
-    title: string;
-    template: "REACT" | "NEXTJS" | "EXPRESS" | "VUE" | "ANGULAR" | "HONO";
-    description?: string;
-}) => {
-    const user = await currentUser();
-
-    if(!user?.id){
-        console.error("createPlayground: user not authenticated");
-        return null;
-    }
-
-    const {title, template, description} = data;
-
-    try {
-        const playground = await db.playground.create({
-            data: {
-                title: title,
-                description: description || "",
-                template: template,
-                userId: user.id    
-            }
-        })
-
-        return playground
-    } catch (error) {
-        console.log("createPlayground error:", error);
-        return null;
-    }
+export async function getAllPlaygroundForUser() {
+  return listForRequest()
 }
 
-export const deleteProjectById = async(id:string) => {
-    try {
-        await db.playground.delete({
-            where: {
-                id
-            }
-        })
-        revalidatePath("/dashboard");
-
-    } catch (error) {
-        console.log(error);
-    }
+export async function getWorkspacePage(number: number, search: string) {
+  const userId = await ownerId()
+  const query = z.string().max(160).parse(search).trim()
+  const where = {userId, ...(query && {title: {contains: query, mode: "insensitive" as const}})}
+  const count = await db.playground.count({where})
+  const pages = Math.max(1, Math.ceil(count / 20))
+  const page = Math.min(pages, Math.max(1, Number.isSafeInteger(number) ? number : 1))
+  const projects = await db.playground.findMany({
+    where, skip: (page - 1) * 20, take: 20, orderBy: [{updatedAt: "desc"}, {id: "asc"}],
+    include: {user: {select: {name: true, email: true, image: true}}, starmark: {where: {userId}, select: {isMarked: true}}},
+  })
+  return {projects, page, pages, count}
 }
 
-export const editProjectById = async(id:string, data:{title:string, description?:string}) => {
-    try {
-        await db.playground.update({
-            where:{
-                id
-            },
-            data:data
-        })
-        revalidatePath("/dashboard");
-    } catch (error) {
-        console.log(error);
-    }
+export async function getSidebarProjects() {
+  const userId = await ownerId()
+  const select = {id: true, title: true, template: true, starmark: {where: {userId}, select: {isMarked: true}}}
+  const [recent, favorites] = await Promise.all([
+    db.playground.findMany({where: {userId}, select, take: 12, orderBy: {updatedAt: "desc"}}),
+    db.playground.findMany({where: {userId, starmark: {some: {userId, isMarked: true}}}, select, orderBy: {title: "asc"}}),
+  ])
+  return Array.from(new Map([...recent, ...favorites].map(p => [p.id, p])).values())
 }
 
-export const duplicateProjectById = async(id:string) => {
-    try {
-        const originalPlayground = await db.playground.findUnique({
-            where:{id},
-            // todo add template files
-        })
-        if(!originalPlayground) {
-            throw new Error("Playground not found");
-        }
+const projectInput = metadata.extend({
+  template: z.enum(["REACT","NEXTJS","EXPRESS","HONO","VUE","ANGULAR"]),
+})
 
-        const duplicatedPlayground = await db.playground.create({
-            data:{
-                title:`${originalPlayground.title} (Copy)`,
-                description: originalPlayground.description,
-                template: originalPlayground.template,
-                userId: originalPlayground.userId,
+export async function createPlayground(input: z.infer<typeof projectInput>) {
+  const data = projectInput.parse(input)
+  const project = await db.playground.create({ data: { ...data, userId: await ownerId() } })
+  revalidatePath("/dashboard")
+  return project
+}
 
-                // todo add template files
-            }
-        })
-        revalidatePath("/dashboard");
-        return duplicatedPlayground;
-    } catch (error) {
-        console.log(error);
-    }
+export async function deleteProjectById(id: string) {
+  await db.playground.delete({ where: { id, userId: await ownerId() } })
+  revalidatePath("/dashboard")
+}
+
+export async function editProjectById(id: string, input: z.infer<typeof metadata>) {
+  await db.playground.update({ where: { id, userId: await ownerId() }, data: metadata.parse(input) })
+  revalidatePath("/dashboard")
+}
+
+export async function duplicateProjectById(id: string) {
+  const userId = await ownerId()
+  const original = await db.playground.findUniqueOrThrow({ where: { id, userId }, include: { templateFile: true } })
+  const copy = await db.playground.create({
+    data: {
+      userId, title: original.title + " (Copy)", description: original.description, template: original.template,
+      ...(original.templateFile && { templateFile: { create: { content: original.templateFile.content! } } }),
+    },
+  })
+  revalidatePath("/dashboard")
+  return copy
+}
+
+export async function toggleStarMarked(playgroundId: string, isChecked: boolean) {
+  const userId = await ownerId()
+  await db.playground.findUniqueOrThrow({ where: { id: playgroundId, userId }, select: { id: true } })
+  if (z.boolean().parse(isChecked)) {
+    await db.starMark.upsert({
+      where: { userId_playgroundId: { userId, playgroundId } },
+      update: { isMarked: true }, create: { userId, playgroundId, isMarked: true },
+    })
+  } else {
+    await db.starMark.deleteMany({ where: { userId, playgroundId } })
+  }
+  revalidatePath("/dashboard")
+  return {success: true, error: null, isMarked: isChecked}
 }
